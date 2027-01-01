@@ -4,7 +4,9 @@ import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.helpers import selector
 from .const import (DOMAIN, CONF_CONTROLLER_NAME, CONF_PRIMARY_SENSOR,
-                    CONF_BACKUP_SENSOR, CONF_BACKUP_ADJUSTMENT, CONF_BANDS, DEFAULT_BANDS)
+                    CONF_BACKUP_SENSOR, CONF_BACKUP_ADJUSTMENT, CONF_BANDS, DEFAULT_BANDS,
+                     CONF_INTERVAL, CONF_ALIGNMENT, CONF_STARTUP_DELAY,
+                     DEFAULT_INTERVAL, DEFAULT_ALIGNMENT, DEFAULT_STARTUP_DELAY)
 from .environment import validate_bands
 
 class TemperatureAwareControlConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -53,9 +55,25 @@ class TemperatureAwareControlConfigFlow(config_entries.ConfigFlow, domain=DOMAIN
             except (ValueError, TypeError, json.JSONDecodeError):
                 return self.async_show_form(step_id='bands', data_schema=self._bands_schema(), errors={'base':'invalid_bands'})
             self._values[CONF_BANDS] = bands
-            return self.async_create_entry(title=self._values[CONF_CONTROLLER_NAME], data=self._values)
+            return await self.async_step_schedule()
         return self.async_show_form(step_id='bands', data_schema=self._bands_schema())
 
     def _bands_schema(self):
         return vol.Schema({vol.Required('bands_json', default=json.dumps(DEFAULT_BANDS)): selector.TextSelector(
             selector.TextSelectorConfig(multiline=True))})
+
+    async def async_step_schedule(self, user_input=None):
+        if user_input is not None:
+            self._values.update(user_input)
+            interval = self._values[CONF_INTERVAL]
+            if self._values[CONF_ALIGNMENT] and 1440 % interval:
+                return self.async_show_form(step_id='schedule', data_schema=self._schedule_schema(), errors={'base':'invalid_alignment'})
+            return self.async_create_entry(title=self._values[CONF_CONTROLLER_NAME], data=self._values)
+        return self.async_show_form(step_id='schedule', data_schema=self._schedule_schema())
+
+    def _schedule_schema(self):
+        return vol.Schema({
+            vol.Required(CONF_INTERVAL, default=DEFAULT_INTERVAL): vol.All(vol.Coerce(int), vol.Range(min=1,max=1440)),
+            vol.Required(CONF_ALIGNMENT, default=DEFAULT_ALIGNMENT): bool,
+            vol.Required(CONF_STARTUP_DELAY, default=DEFAULT_STARTUP_DELAY): vol.All(vol.Coerce(int), vol.Range(min=0,max=600)),
+        })

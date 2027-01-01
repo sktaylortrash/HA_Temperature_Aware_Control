@@ -5,6 +5,12 @@ CONF_PRIMARY_SENSOR = 'primary_sensor'
 CONF_BACKUP_SENSOR = 'backup_sensor'
 CONF_BACKUP_ADJUSTMENT = 'backup_adjustment_c'
 CONF_BANDS = 'temperature_bands'
+CONF_INTERVAL = 'interval_minutes'
+CONF_ALIGNMENT = 'clock_aligned'
+CONF_STARTUP_DELAY = 'startup_delay_seconds'
+DEFAULT_INTERVAL = 60
+DEFAULT_ALIGNMENT = True
+DEFAULT_STARTUP_DELAY = 30
 DEFAULT_BANDS = [
     {'below': -20.0, 'duration_minutes': 40},
     {'below': -10.0, 'duration_minutes': 20},

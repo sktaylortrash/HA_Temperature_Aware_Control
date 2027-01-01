@@ -21,12 +21,22 @@
         "data": {
           "bands_json": "Temperature bands (JSON, Celsius)"
         }
+      },
+      "schedule": {
+        "title": "Evaluation schedule",
+        "description": "Temperature evaluation only. No switch commands are issued.",
+        "data": {
+          "interval_minutes": "Evaluation interval (minutes)",
+          "clock_aligned": "Align to clock boundaries",
+          "startup_delay_seconds": "Startup evaluation delay (seconds)"
+        }
       }
     },
     "error": {
       "invalid_name": "Enter a controller name",
       "same_sensor": "Backup must differ from primary",
-      "invalid_bands": "Invalid JSON or temperature bands"
+      "invalid_bands": "Invalid JSON or temperature bands",
+      "invalid_alignment": "Clock-aligned interval must divide 1440 minutes evenly"
     }
   }
 }
