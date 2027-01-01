@@ -1,0 +1,14 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Create temperature controller",
+        "description": "Foundation only: no device control is enabled yet.",
+        "data": {
+          "controller_name": "Controller name",
+          "primary_sensor": "Primary temperature sensor"
+        }
+      }
+    }
+  }
+}
