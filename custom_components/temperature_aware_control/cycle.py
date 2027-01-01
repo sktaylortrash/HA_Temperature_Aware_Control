@@ -23,11 +23,29 @@ class TimedCycle:
         self.deadline = None
         self.override_mode = 'automatic'
         self.override_until = None
+        self._state = 'initializing'
+        self.last_state_change = datetime.now(timezone.utc)
+        self.on_change = None
         self.state = 'idle'
         self._cancel = None
         self._override_cancel = None
         self._lock = asyncio.Lock()
         self._closed = False
+
+    @property
+    def state(self):
+        return self._state
+
+    @state.setter
+    def state(self, value):
+        if self._state != value:
+            self._state = value
+            self.last_state_change = datetime.now(timezone.utc)
+            self._notify()
+
+    def _notify(self):
+        if self.on_change is not None:
+            self.on_change()
 
     def _parse_time(self, raw):
         if not raw:
@@ -57,6 +75,7 @@ class TimedCycle:
             'override_mode': self.override_mode,
             'override_until': self.override_until.isoformat() if self.override_until else None,
         })
+        self._notify()
 
     async def _notify_fault(self, message):
         """Best-effort persistent and optional mobile notifications."""

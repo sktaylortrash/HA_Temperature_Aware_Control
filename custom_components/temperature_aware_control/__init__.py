@@ -15,6 +15,8 @@ from .environment import evaluate, validate_bands
 from .scheduling import next_aligned, next_relative
 from .cycle import TimedCycle
 from .simulation import MODES as SIMULATION_MODES, masked, expires_at
+from homeassistant.helpers.dispatcher import async_dispatcher_send
+from .signals import controller_signal
 
 PLATFORMS = ["sensor", "binary_sensor", "select", "number"]
 
@@ -61,6 +63,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
          retries=settings.get(CONF_RETRIES, 2),
          retry_delay=settings.get(CONF_RETRY_DELAY, 5),
          mobile_service=settings.get(CONF_MOBILE_SERVICE) or None) if enabled else None
+    signal = controller_signal(entry.entry_id)
+    def notify():
+        async_dispatcher_send(hass, signal)
+    if cycle:
+        cycle.on_change = notify
     # Reconcile persisted cycle before registering future scheduled evaluations.
     if cycle:
         await cycle.async_initialize()
@@ -79,7 +86,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             state = hass.states.get(entity_id)
             return (state.state, state.attributes.get('unit_of_measurement')) if state else (None, None)
         result = evaluate(reading(primary,'primary'), reading(backup,'backup') if backup else None, adjustment, bands)
+        previous = hass.data[DOMAIN][entry.entry_id].get('environment')
         hass.data[DOMAIN][entry.entry_id]['environment'] = result
+        if result != previous:
+            notify()
         _LOGGER.debug('Controller %s: %s', entry.title, result)
         return result
 
@@ -93,6 +103,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         record['simulation_mode'] = 'normal'
         record['simulation_until'] = None
         update()
+        notify()
 
     @callback
     def set_simulation(mode):
@@ -112,6 +123,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             record['simulation_until'] = deadline
             simulation_cancel = async_track_point_in_utc_time(hass, expire_simulation, deadline)
         update()
+        notify()
 
     hass.data[DOMAIN][entry.entry_id]['set_simulation'] = set_simulation
 
@@ -133,6 +145,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         now = datetime.now(timezone.utc)
         deadline = next_aligned(now, interval) if aligned else next_relative(now, interval)
         hass.data[DOMAIN][entry.entry_id]['next_evaluation'] = deadline
+        notify()
         timer_cancel = async_track_point_in_utc_time(hass, on_tick, deadline)
 
     @callback

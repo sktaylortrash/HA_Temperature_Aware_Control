@@ -41,7 +41,7 @@ Override controls: Set **Override duration** first, then select **Force On** or 
 - Persistent and optional mobile notifications on failure
 
 ## Important limitations
-- Entities currently refresh every five seconds. A later milestone will use event-driven dispatcher updates.
+- Entities now subscribe to per-controller dispatcher updates rather than five-second polling. Status transitions are published when they occur; very brief transitions may still be consolidated by Home Assistant History.
 - Controller entities are not yet grouped under a registered Home Assistant device.
 - Existing controllers can now edit sensors, bands, scheduling and reliability settings through Configure. Switch assignment and execution enablement remain fixed for safety during early testing.
 - Fault status is currently a runtime indication; faults are not independently persisted.
@@ -55,3 +55,7 @@ GitHub Actions validates syntax, JSON and pure logic. The next milestone is full
 
 ## License
 MIT
+
+## Event-driven entities
+
+The integration now publishes per-controller dispatcher signals when temperature results, scheduling deadlines, simulation state, or Timed Cycle state/persistence changes. Entity listeners unsubscribe automatically when removed. The new **Last state change** sensor records the most recent operating-state transition for switch-controlling controllers. No five-second polling remains. This change has passed syntax and pure unit tests but needs Home Assistant runtime validation, especially for startup, reload, and override transitions.
