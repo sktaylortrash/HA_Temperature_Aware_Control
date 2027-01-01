@@ -59,3 +59,7 @@ MIT
 ## Event-driven entities
 
 The integration now publishes per-controller dispatcher signals when temperature results, scheduling deadlines, simulation state, or Timed Cycle state/persistence changes. Entity listeners unsubscribe automatically when removed. The new **Last state change** sensor records the most recent operating-state transition for switch-controlling controllers. No five-second polling remains. This change has passed syntax and pure unit tests but needs Home Assistant runtime validation, especially for startup, reload, and override transitions.
+
+## Thread-safety hotfix
+
+The event-driven dispatcher callback in `entity_base.py` and its publisher callback in `__init__.py` are explicitly marked with Home Assistant's `@callback` decorator. This ensures `async_write_ha_state()` and `async_dispatcher_send()` run on the event-loop thread instead of being dispatched to an executor. No configuration entries or persistent cycle data are intentionally modified. This fix requires Home Assistant runtime validation.

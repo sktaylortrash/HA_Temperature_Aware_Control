@@ -64,6 +64,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
          retry_delay=settings.get(CONF_RETRY_DELAY, 5),
          mobile_service=settings.get(CONF_MOBILE_SERVICE) or None) if enabled else None
     signal = controller_signal(entry.entry_id)
+    @callback
     def notify():
         async_dispatcher_send(hass, signal)
     if cycle:

@@ -1,5 +1,6 @@
 """Shared entity identity and periodic refresh for experimental controller entities."""
 from homeassistant.helpers.entity import Entity
+from homeassistant.core import callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from .signals import controller_signal
 from .const import DOMAIN
@@ -24,5 +25,6 @@ class ControllerEntity(Entity):
         await super().async_added_to_hass()
         self.async_on_remove(async_dispatcher_connect(self.hass, controller_signal(self.entry.entry_id), self._refresh))
 
+    @callback
     def _refresh(self):
         self.async_write_ha_state()
