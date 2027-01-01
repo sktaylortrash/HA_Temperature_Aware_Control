@@ -15,6 +15,8 @@ from .environment import evaluate, validate_bands
 from .scheduling import next_aligned, next_relative
 from .cycle import TimedCycle
 
+PLATFORMS = ["sensor", "binary_sensor", "select", "number"]
+
 _LOGGER = logging.getLogger(__name__)
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
@@ -63,6 +65,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await cycle.async_initialize()
     stopped = False
     timer_cancel = None
+    hass.data[DOMAIN][entry.entry_id] = {'cycle': cycle, 'override_hours': 1.0, 'next_evaluation': None, 'environment': None}
 
     @callback
     def update():
@@ -72,7 +75,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             state = hass.states.get(entity_id)
             return (state.state, state.attributes.get('unit_of_measurement')) if state else (None, None)
         result = evaluate(reading(primary), reading(backup) if backup else None, adjustment, bands)
-        hass.data[DOMAIN][entry.entry_id] = {'environment': result, 'cycle': cycle}
+        hass.data[DOMAIN][entry.entry_id]['environment'] = result
         _LOGGER.debug('Controller %s: %s', entry.title, result)
         return result
 
@@ -93,6 +96,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             return
         now = datetime.now(timezone.utc)
         deadline = next_aligned(now, interval) if aligned else next_relative(now, interval)
+        hass.data[DOMAIN][entry.entry_id]['next_evaluation'] = deadline
         timer_cancel = async_track_point_in_utc_time(hass, on_tick, deadline)
 
     @callback
@@ -132,12 +136,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     update()
     schedule_next()
     entry.async_on_unload(async_call_later(hass, startup_delay, on_startup))
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     return True
 
 async def async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
     await hass.config_entries.async_reload(entry.entry_id)
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        return False
     entry.async_unload_callbacks()
     hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
     return True
