@@ -4,7 +4,13 @@ Experimental Home Assistant integration with environmental evaluation, timed cyc
 
 **Use only a disconnected spare test plug.** Runtime Home Assistant integration tests are still pending; do not connect a block heater or critical equipment.
 
-## New controller entities
+## Controller-level sensor failure simulation
+
+ Evaluation-only controllers now expose **Sensor failure simulation** (select) and **Simulation expires at** (timestamp sensor). Options: `normal`, `primary_failed`, `backup_failed`, `both_failed`. Choosing a failure mode masks the selected sensor **only inside that controller**. Actual Home Assistant sensor states, other controllers and other automations are not modified.
+
+ Simulations automatically reset to normal after 10 minutes, when manually cancelled, or when Home Assistant restarts / the integration reloads. Simulation is deliberately **unavailable on switch-controlling controllers**. A simulated failure can make effective temperature and selected duration unavailable. Use `normal` to end the test immediately.
+
+ ## New controller entities
 Each configured controller creates:
 - Status
 - Effective temperature (°C internally; Home Assistant may display its preferred unit)

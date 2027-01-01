@@ -14,6 +14,7 @@ from .const import (DOMAIN, CONF_PRIMARY_SENSOR, CONF_BACKUP_SENSOR,
 from .environment import evaluate, validate_bands
 from .scheduling import next_aligned, next_relative
 from .cycle import TimedCycle
+from .simulation import MODES as SIMULATION_MODES, masked, expires_at
 
 PLATFORMS = ["sensor", "binary_sensor", "select", "number"]
 
@@ -65,19 +66,54 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         await cycle.async_initialize()
     stopped = False
     timer_cancel = None
-    hass.data[DOMAIN][entry.entry_id] = {'cycle': cycle, 'override_hours': 1.0, 'next_evaluation': None, 'environment': None}
+    simulation_cancel = None
+    hass.data[DOMAIN][entry.entry_id] = {'cycle': cycle, 'override_hours': 1.0, 'next_evaluation': None, 'environment': None, 'simulation_mode': 'normal', 'simulation_until': None}
 
     @callback
     def update():
         if stopped:
             return None
-        def reading(entity_id):
+        def reading(entity_id, source):
+            if masked(hass.data[DOMAIN][entry.entry_id]['simulation_mode'], source):
+                return (None, None)
             state = hass.states.get(entity_id)
             return (state.state, state.attributes.get('unit_of_measurement')) if state else (None, None)
-        result = evaluate(reading(primary), reading(backup) if backup else None, adjustment, bands)
+        result = evaluate(reading(primary,'primary'), reading(backup,'backup') if backup else None, adjustment, bands)
         hass.data[DOMAIN][entry.entry_id]['environment'] = result
         _LOGGER.debug('Controller %s: %s', entry.title, result)
         return result
+
+    @callback
+    def expire_simulation(now):
+        nonlocal simulation_cancel
+        simulation_cancel = None
+        if stopped:
+            return
+        record = hass.data[DOMAIN][entry.entry_id]
+        record['simulation_mode'] = 'normal'
+        record['simulation_until'] = None
+        update()
+
+    @callback
+    def set_simulation(mode):
+        nonlocal simulation_cancel
+        if stopped or cycle is not None:
+            raise ValueError('Sensor simulation requires an evaluation-only controller')
+        if mode not in SIMULATION_MODES:
+            raise ValueError('Invalid sensor simulation mode')
+        if simulation_cancel:
+            simulation_cancel()
+            simulation_cancel = None
+        record = hass.data[DOMAIN][entry.entry_id]
+        record['simulation_mode'] = mode
+        record['simulation_until'] = None
+        if mode != 'normal':
+            deadline = expires_at(datetime.now(timezone.utc), 10)
+            record['simulation_until'] = deadline
+            simulation_cancel = async_track_point_in_utc_time(hass, expire_simulation, deadline)
+        update()
+
+    hass.data[DOMAIN][entry.entry_id]['set_simulation'] = set_simulation
 
     @callback
     def sensor_changed(event):
@@ -126,6 +162,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         if timer_cancel:
             timer_cancel()
             timer_cancel = None
+        if simulation_cancel:
+            simulation_cancel()
         if cycle:
             hass.async_create_task(cycle.async_shutdown())
 

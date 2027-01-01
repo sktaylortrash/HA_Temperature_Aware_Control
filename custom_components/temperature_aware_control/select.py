@@ -23,4 +23,26 @@ class ControllerOverrideSelect(ControllerEntity, SelectEntity):
         self.async_write_ha_state()
 
 async def async_setup_entry(hass, entry, async_add_entities):
-    async_add_entities([ControllerOverrideSelect(entry)])
+    async_add_entities([ControllerOverrideSelect(entry), ControllerSimulationSelect(entry)])
+
+
+class ControllerSimulationSelect(ControllerEntity, SelectEntity):
+    """Safe only for evaluation-only controllers; no sensor state changes."""
+    _attr_options = ['normal','primary_failed','backup_failed','both_failed']
+    def __init__(self, entry):
+        super().__init__(entry,'sensor_simulation','Sensor failure simulation')
+
+    @property
+    def available(self):
+        return self.cycle is None
+
+    @property
+    def current_option(self):
+        return self.record.get('simulation_mode','normal')
+
+    async def async_select_option(self, option):
+        handler = self.record.get('set_simulation')
+        if handler is None or self.cycle is not None:
+            raise ValueError('Simulation is restricted to evaluation-only controllers')
+        handler(option)
+        self.async_write_ha_state()

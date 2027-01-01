@@ -6,6 +6,7 @@ LABELS = {
     'status':'Status', 'temperature':'Effective temperature', 'source':'Temperature source',
     'duration':'Selected duration', 'cycle_end':'Cycle ends at',
     'next_evaluation':'Next evaluation', 'override_until':'Override expires at',
+    'simulation_until':'Simulation expires at',
 }
 class ControllerSensor(ControllerEntity, SensorEntity):
     def __init__(self, entry, key):
@@ -15,7 +16,7 @@ class ControllerSensor(ControllerEntity, SensorEntity):
             self._attr_device_class = 'temperature'
         elif key == 'duration':
             self._attr_native_unit_of_measurement = 'min'
-        elif key in ('cycle_end','next_evaluation','override_until'):
+        elif key in ('cycle_end','next_evaluation','override_until','simulation_until'):
             self._attr_device_class = 'timestamp'
 
     @property
@@ -29,6 +30,7 @@ class ControllerSensor(ControllerEntity, SensorEntity):
         if self.key == 'cycle_end': return cycle.deadline if cycle else None
         if self.key == 'next_evaluation': return self.record.get('next_evaluation')
         if self.key == 'override_until': return cycle.override_until if cycle else None
+        if self.key == 'simulation_until': return self.record.get('simulation_until')
         return None
 
 async def async_setup_entry(hass, entry, async_add_entities):
