@@ -6,7 +6,8 @@ from homeassistant.helpers import selector
 from .const import (DOMAIN, CONF_CONTROLLER_NAME, CONF_PRIMARY_SENSOR,
                     CONF_BACKUP_SENSOR, CONF_BACKUP_ADJUSTMENT, CONF_BANDS, DEFAULT_BANDS,
                      CONF_INTERVAL, CONF_ALIGNMENT, CONF_STARTUP_DELAY,
-                     DEFAULT_INTERVAL, DEFAULT_ALIGNMENT, DEFAULT_STARTUP_DELAY)
+                     DEFAULT_INTERVAL, DEFAULT_ALIGNMENT, DEFAULT_STARTUP_DELAY,
+                     CONF_SWITCH, CONF_EXECUTION)
 from .environment import validate_bands
 
 class TemperatureAwareControlConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -68,7 +69,7 @@ class TemperatureAwareControlConfigFlow(config_entries.ConfigFlow, domain=DOMAIN
             interval = self._values[CONF_INTERVAL]
             if self._values[CONF_ALIGNMENT] and 1440 % interval:
                 return self.async_show_form(step_id='schedule', data_schema=self._schedule_schema(), errors={'base':'invalid_alignment'})
-            return self.async_create_entry(title=self._values[CONF_CONTROLLER_NAME], data=self._values)
+            return await self.async_step_equipment()
         return self.async_show_form(step_id='schedule', data_schema=self._schedule_schema())
 
     def _schedule_schema(self):
@@ -76,4 +77,18 @@ class TemperatureAwareControlConfigFlow(config_entries.ConfigFlow, domain=DOMAIN
             vol.Required(CONF_INTERVAL, default=DEFAULT_INTERVAL): vol.All(vol.Coerce(int), vol.Range(min=1,max=1440)),
             vol.Required(CONF_ALIGNMENT, default=DEFAULT_ALIGNMENT): bool,
             vol.Required(CONF_STARTUP_DELAY, default=DEFAULT_STARTUP_DELAY): vol.All(vol.Coerce(int), vol.Range(min=0,max=600)),
+        })
+
+    async def async_step_equipment(self, user_input=None):
+        if user_input is not None:
+            self._values.update(user_input)
+            if self._values.get(CONF_EXECUTION) and not self._values.get(CONF_SWITCH):
+                return self.async_show_form(step_id='equipment', data_schema=self._equipment_schema(), errors={'base':'switch_required'})
+            return self.async_create_entry(title=self._values[CONF_CONTROLLER_NAME], data=self._values)
+        return self.async_show_form(step_id='equipment', data_schema=self._equipment_schema())
+
+    def _equipment_schema(self):
+        return vol.Schema({
+            vol.Optional(CONF_SWITCH): selector.EntitySelector(selector.EntitySelectorConfig(domain='switch')),
+            vol.Required(CONF_EXECUTION, default=False): bool,
         })

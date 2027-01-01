@@ -1,4 +1,4 @@
-"""Temperature-Aware Control: event and interval temperature evaluation."""
+"""Temperature-Aware Control: environmental, scheduling and timed cycles."""
 import logging
 from datetime import datetime, timezone
 from homeassistant.config_entries import ConfigEntry
@@ -8,9 +8,11 @@ from homeassistant.helpers.event import (async_track_state_change_event,
 from .const import (DOMAIN, CONF_PRIMARY_SENSOR, CONF_BACKUP_SENSOR,
                     CONF_BACKUP_ADJUSTMENT, CONF_BANDS, DEFAULT_BANDS,
                     CONF_INTERVAL, CONF_ALIGNMENT, CONF_STARTUP_DELAY,
-                    DEFAULT_INTERVAL, DEFAULT_ALIGNMENT, DEFAULT_STARTUP_DELAY)
+                    DEFAULT_INTERVAL, DEFAULT_ALIGNMENT, DEFAULT_STARTUP_DELAY,
+                    CONF_SWITCH, CONF_EXECUTION)
 from .environment import evaluate, validate_bands
 from .scheduling import next_aligned, next_relative
+from .cycle import TimedCycle
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -19,7 +21,6 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     return True
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Schedule evaluations; this milestone never commands switches."""
     settings = {**entry.data, **entry.options}
     bands = settings.get(CONF_BANDS, DEFAULT_BANDS)
     validate_bands(bands)
@@ -31,20 +32,43 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     startup_delay = int(settings.get(CONF_STARTUP_DELAY, DEFAULT_STARTUP_DELAY))
     if not 1 <= interval <= 1440 or (aligned and 1440 % interval) or not 0 <= startup_delay <= 600:
         raise ValueError('Invalid scheduling configuration')
+    enabled = bool(settings.get(CONF_EXECUTION, False))
+    switch = settings.get(CONF_SWITCH)
+    if enabled and not switch:
+        raise ValueError('Execution enabled without a switch')
+    if enabled:
+        for other in hass.config_entries.async_entries(DOMAIN):
+            if other.entry_id != entry.entry_id and other.state.value == 'loaded' and other.data.get(CONF_EXECUTION) and other.data.get(CONF_SWITCH) == switch:
+                raise ValueError('Controlled switch is already assigned to another loaded controller')
     hass.data.setdefault(DOMAIN, {})
-    timer_cancel = None
+    cycle = TimedCycle(hass, entry.entry_id, switch) if enabled else None
+    # Reconcile persisted cycle before registering future scheduled evaluations.
+    if cycle:
+        await cycle.async_initialize()
     stopped = False
+    timer_cancel = None
 
     @callback
-    def update(event=None):
+    def update():
         if stopped:
-            return
+            return None
         def reading(entity_id):
             state = hass.states.get(entity_id)
             return (state.state, state.attributes.get('unit_of_measurement')) if state else (None, None)
         result = evaluate(reading(primary), reading(backup) if backup else None, adjustment, bands)
-        hass.data[DOMAIN][entry.entry_id] = result
-        _LOGGER.debug('Controller %s evaluation: %s', entry.title, result)
+        hass.data[DOMAIN][entry.entry_id] = {'environment': result, 'cycle': cycle}
+        _LOGGER.debug('Controller %s: %s', entry.title, result)
+        return result
+
+    @callback
+    def sensor_changed(event):
+        # Sensor changes update the decision but never start a cycle.
+        update()
+
+    async def scheduled_evaluation():
+        result = update()
+        if cycle and result is not None and result.duration_minutes is not None:
+            await cycle.async_start(result.duration_minutes)
 
     @callback
     def schedule_next():
@@ -54,7 +78,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         now = datetime.now(timezone.utc)
         deadline = next_aligned(now, interval) if aligned else next_relative(now, interval)
         timer_cancel = async_track_point_in_utc_time(hass, on_tick, deadline)
-        _LOGGER.debug('Controller %s next evaluation at %s', entry.title, deadline)
 
     @callback
     def on_tick(now):
@@ -62,17 +85,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         timer_cancel = None
         if stopped:
             return
-        update()
-        schedule_next()  # Skip missed intervals; never replay historical ticks.
+        # Next timer is installed immediately; serialized cycle lock rejects overlap.
+        schedule_next()
+        hass.async_create_task(scheduled_evaluation())
 
     @callback
     def on_startup(now):
         if stopped:
             return
-        update()
-        # Clock-aligned schedules remain aligned to wall clock.
+        hass.async_create_task(scheduled_evaluation())
         if not aligned:
-            if timer_cancel is not None:
+            if timer_cancel:
                 timer_cancel()
             schedule_next()
 
@@ -80,15 +103,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     def cleanup():
         nonlocal stopped, timer_cancel
         stopped = True
-        if timer_cancel is not None:
+        if timer_cancel:
             timer_cancel()
             timer_cancel = None
+        if cycle:
+            hass.async_create_task(cycle.async_shutdown())
 
-    # No duplicate schedule registrations for a controller instance.
     entry.async_on_unload(cleanup)
     entities = list(dict.fromkeys([primary] + ([backup] if backup else [])))
-    entry.async_on_unload(async_track_state_change_event(hass, entities, update))
+    entry.async_on_unload(async_track_state_change_event(hass, entities, sensor_changed))
     entry.async_on_unload(entry.add_update_listener(async_update_options))
+    update()
     schedule_next()
     entry.async_on_unload(async_call_later(hass, startup_delay, on_startup))
     return True

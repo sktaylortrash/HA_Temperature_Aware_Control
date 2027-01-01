@@ -16,3 +16,5 @@ DEFAULT_BANDS = [
     {'below': -10.0, 'duration_minutes': 20},
     {'otherwise': True, 'duration_minutes': 0},
 ]
+CONF_SWITCH = 'controlled_switch'
+CONF_EXECUTION = 'enable_execution'

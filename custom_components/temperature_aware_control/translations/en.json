@@ -30,13 +30,22 @@
           "clock_aligned": "Align to clock boundaries",
           "startup_delay_seconds": "Startup evaluation delay (seconds)"
         }
+      },
+      "equipment": {
+        "title": "Controlled equipment (experimental)",
+        "description": "Enable execution only with a disconnected test plug. Switch verification, overrides, and fault notifications are NOT implemented yet.",
+        "data": {
+          "controlled_switch": "Controlled switch",
+          "enable_execution": "Enable actual switch commands (experimental)"
+        }
       }
     },
     "error": {
       "invalid_name": "Enter a controller name",
       "same_sensor": "Backup must differ from primary",
       "invalid_bands": "Invalid JSON or temperature bands",
-      "invalid_alignment": "Clock-aligned interval must divide 1440 minutes evenly"
+      "invalid_alignment": "Clock-aligned interval must divide 1440 minutes evenly",
+      "switch_required": "Select a switch before enabling execution"
     }
   }
 }
