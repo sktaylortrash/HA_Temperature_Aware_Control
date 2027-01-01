@@ -19,7 +19,13 @@ Each configured controller creates:
 
 Override controls: Set **Override duration** first, then select **Force On** or **Force Off**. Select **Automatic** to cancel. For indefinite overrides, use the `temperature_aware_control.set_override` action without `hours` in **Tools > Actions**. The duration number is a UI convenience and resets to one hour when the integration reloads; the actual active override expiration is persisted.
 
-## Features retained
+## Editing an existing controller
+
+ Open **Settings > Devices & services > Temperature-Aware Control > Configure** on the controller entry. The options flow edits primary/backup sensors, backup adjustment, duration bands, scheduling, and verification/notification settings. Saving triggers a controller reload. It does not delete the entry or change entity unique IDs. Removing a backup sensor is supported by clearing the field. The controlled switch and execution-enable setting are deliberately not editable yet: changing equipment ownership during an active cycle needs a separate safe migration policy.
+
+ **Safety:** A configuration reload during a running cycle preserves the absolute deadline, and restart reconciliation may reissue a switch ON command. Avoid changing settings while a test cycle is active. Do not connect a real block heater yet.
+
+ ## Features retained
 - Primary/backup sensor selection and adjustment
 - Temperature-duration bands and scheduled evaluations
 - Optional switch execution (off by default for new controllers)
@@ -31,7 +37,7 @@ Override controls: Set **Override duration** first, then select **Force On** or 
 ## Important limitations
 - Entities currently refresh every five seconds. A later milestone will use event-driven dispatcher updates.
 - Controller entities are not yet grouped under a registered Home Assistant device.
-- Configuration options for existing controllers are not yet editable through a UI.
+- Existing controllers can now edit sensors, bands, scheduling and reliability settings through Configure. Switch assignment and execution enablement remain fixed for safety during early testing.
 - Fault status is currently a runtime indication; faults are not independently persisted.
 - Home Assistant runtime integration tests have not yet been executed.
 - A switch state of `off` is not electrical-current verification. A failed shutdown can leave equipment energized.

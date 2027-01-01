@@ -13,6 +13,11 @@ from .environment import validate_bands
 class TemperatureAwareControlConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     VERSION = 1
 
+    @staticmethod
+    def async_get_options_flow(config_entry):
+        """Open editable settings for an existing controller."""
+        return TemperatureAwareControlOptionsFlow()
+
     def __init__(self):
         self._values = {}
 
@@ -103,3 +108,85 @@ class TemperatureAwareControlConfigFlow(config_entries.ConfigFlow, domain=DOMAIN
             vol.Required(CONF_RETRY_DELAY, default=5): vol.All(vol.Coerce(int),vol.Range(min=1,max=60)),
             vol.Optional(CONF_MOBILE_SERVICE): str,
         }))
+
+
+class TemperatureAwareControlOptionsFlow(config_entries.OptionsFlow):
+    """Edit sensor, duration, scheduling and reliability options safely."""
+
+    def __init__(self):
+        self._values = {}
+
+    def current(self, key, fallback=None):
+        return self._values.get(key, self.config_entry.options.get(key,
+                                self.config_entry.data.get(key, fallback)))
+
+    async def async_step_init(self, user_input=None):
+        if user_input is not None:
+            if user_input.get(CONF_BACKUP_SENSOR) == user_input[CONF_PRIMARY_SENSOR]:
+                return self.async_show_form(step_id='init', data_schema=self._sources_schema(), errors={'base':'same_sensor'})
+            self._values[CONF_PRIMARY_SENSOR] = user_input[CONF_PRIMARY_SENSOR]
+            # Explicit None overrides any original backup sensor in entry.data.
+            self._values[CONF_BACKUP_SENSOR] = user_input.get(CONF_BACKUP_SENSOR)
+            self._values[CONF_BACKUP_ADJUSTMENT] = user_input[CONF_BACKUP_ADJUSTMENT]
+            return await self.async_step_bands()
+        return self.async_show_form(step_id='init', data_schema=self._sources_schema())
+
+    def _sources_schema(self):
+        primary = selector.EntitySelector(selector.EntitySelectorConfig(domain='sensor', device_class='temperature'))
+        schema = {
+            vol.Required(CONF_PRIMARY_SENSOR, default=self.current(CONF_PRIMARY_SENSOR)): primary,
+            vol.Optional(CONF_BACKUP_ADJUSTMENT, default=self.current(CONF_BACKUP_ADJUSTMENT,0.0)): vol.All(vol.Coerce(float),vol.Range(min=-100,max=100)),
+        }
+        backup = self.current(CONF_BACKUP_SENSOR)
+        if backup:
+            schema[vol.Optional(CONF_BACKUP_SENSOR, default=backup)] = primary
+        else:
+            schema[vol.Optional(CONF_BACKUP_SENSOR)] = primary
+        return vol.Schema(schema)
+
+    async def async_step_bands(self, user_input=None):
+        if user_input is not None:
+            try:
+                bands = json.loads(user_input['bands_json'])
+                validate_bands(bands)
+            except (ValueError, TypeError):
+                return self.async_show_form(step_id='bands', data_schema=self._bands_schema(), errors={'base':'invalid_bands'})
+            self._values[CONF_BANDS] = bands
+            return await self.async_step_schedule()
+        return self.async_show_form(step_id='bands', data_schema=self._bands_schema())
+
+    def _bands_schema(self):
+        return vol.Schema({vol.Required('bands_json', default=json.dumps(self.current(CONF_BANDS,DEFAULT_BANDS))):
+            selector.TextSelector(selector.TextSelectorConfig(multiline=True))})
+
+    async def async_step_schedule(self, user_input=None):
+        if user_input is not None:
+            if user_input[CONF_ALIGNMENT] and 1440 % user_input[CONF_INTERVAL]:
+                return self.async_show_form(step_id='schedule', data_schema=self._schedule_schema(), errors={'base':'invalid_alignment'})
+            self._values.update(user_input)
+            return await self.async_step_reliability()
+        return self.async_show_form(step_id='schedule', data_schema=self._schedule_schema())
+
+    def _schedule_schema(self):
+        return vol.Schema({
+            vol.Required(CONF_INTERVAL, default=self.current(CONF_INTERVAL,DEFAULT_INTERVAL)): vol.All(vol.Coerce(int),vol.Range(min=1,max=1440)),
+            vol.Required(CONF_ALIGNMENT, default=self.current(CONF_ALIGNMENT,DEFAULT_ALIGNMENT)): bool,
+            vol.Required(CONF_STARTUP_DELAY, default=self.current(CONF_STARTUP_DELAY,DEFAULT_STARTUP_DELAY)): vol.All(vol.Coerce(int),vol.Range(min=0,max=600)),
+        })
+
+    async def async_step_reliability(self, user_input=None):
+        if user_input is not None:
+            self._values.update(user_input)
+            # Explicit empty string disables an existing mobile notification service.
+            self._values[CONF_MOBILE_SERVICE] = user_input.get(CONF_MOBILE_SERVICE,'').strip() or None
+            return self.async_create_entry(title='', data={**self.config_entry.options, **self._values})
+        return self.async_show_form(step_id='reliability', data_schema=self._reliability_schema())
+
+    def _reliability_schema(self):
+        schema = {
+            vol.Required(CONF_VERIFY_DELAY, default=self.current(CONF_VERIFY_DELAY,5)): vol.All(vol.Coerce(int),vol.Range(min=1,max=60)),
+            vol.Required(CONF_RETRIES, default=self.current(CONF_RETRIES,2)): vol.All(vol.Coerce(int),vol.Range(min=0,max=5)),
+            vol.Required(CONF_RETRY_DELAY, default=self.current(CONF_RETRY_DELAY,5)): vol.All(vol.Coerce(int),vol.Range(min=1,max=60)),
+            vol.Optional(CONF_MOBILE_SERVICE, default=self.current(CONF_MOBILE_SERVICE) or ''): str,
+        }
+        return vol.Schema(schema)

@@ -57,5 +57,46 @@
       "invalid_alignment": "Clock-aligned interval must divide 1440 minutes evenly",
       "switch_required": "Select a switch before enabling execution"
     }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Edit temperature sources",
+        "data": {
+          "primary_sensor": "Primary temperature sensor",
+          "backup_sensor": "Backup temperature sensor (optional)",
+          "backup_adjustment_c": "Backup adjustment (\u00b0C)"
+        }
+      },
+      "bands": {
+        "title": "Edit temperature-duration bands",
+        "description": "Use ascending Celsius thresholds, followed by otherwise.",
+        "data": {
+          "bands_json": "Temperature bands (JSON)"
+        }
+      },
+      "schedule": {
+        "title": "Edit evaluation schedule",
+        "data": {
+          "interval_minutes": "Evaluation interval (minutes)",
+          "clock_aligned": "Align to clock boundaries",
+          "startup_delay_seconds": "Startup delay (seconds)"
+        }
+      },
+      "reliability": {
+        "title": "Edit verification and notifications",
+        "data": {
+          "verification_delay_seconds": "Verification delay (seconds)",
+          "retry_attempts": "Additional retries",
+          "retry_delay_seconds": "Retry interval (seconds)",
+          "mobile_notify_service": "Mobile notify service (optional)"
+        }
+      }
+    },
+    "error": {
+      "same_sensor": "Backup sensor must differ from primary",
+      "invalid_bands": "Invalid temperature bands JSON",
+      "invalid_alignment": "Aligned interval must divide 1440 minutes"
+    }
   }
 }
