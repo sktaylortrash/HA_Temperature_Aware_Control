@@ -2,13 +2,31 @@
   "config": {
     "step": {
       "user": {
-        "title": "Create temperature controller",
-        "description": "Foundation only: no device control is enabled yet.",
+        "title": "Controller identity",
         "data": {
           "controller_name": "Controller name",
           "primary_sensor": "Primary temperature sensor"
         }
+      },
+      "sources": {
+        "title": "Backup source",
+        "data": {
+          "backup_sensor": "Backup temperature sensor (optional)",
+          "backup_adjustment_c": "Backup adjustment (\u00b0C)"
+        }
+      },
+      "bands": {
+        "title": "Temperature-duration bands",
+        "description": "Development UI: edit JSON in ascending threshold order. The final band must have otherwise: true.",
+        "data": {
+          "bands_json": "Temperature bands (JSON, Celsius)"
+        }
       }
+    },
+    "error": {
+      "invalid_name": "Enter a controller name",
+      "same_sensor": "Backup must differ from primary",
+      "invalid_bands": "Invalid JSON or temperature bands"
     }
   }
 }

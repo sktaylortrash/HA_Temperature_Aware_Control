@@ -3,7 +3,7 @@ on:
   push:
   pull_request:
 jobs:
-  syntax:
+  syntax-and-tests:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -11,6 +11,8 @@ jobs:
         with:
           python-version: '3.13'
       - name: Compile Python sources
-        run: python -m compileall -q custom_components
+        run: python -m compileall -q custom_components tests
       - name: Validate JSON
         run: python -c "import json,pathlib; [json.loads(p.read_text()) for p in pathlib.Path('custom_components').rglob('*.json')]"
+      - name: Run pure environmental tests
+        run: python -m unittest discover -s tests -v
