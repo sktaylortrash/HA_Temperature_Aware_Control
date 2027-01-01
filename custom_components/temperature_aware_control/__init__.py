@@ -1,5 +1,6 @@
 """Temperature-Aware Control: environmental, scheduling and timed cycles."""
 import logging
+import voluptuous as vol
 from datetime import datetime, timezone
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant, callback
@@ -18,6 +19,17 @@ _LOGGER = logging.getLogger(__name__)
 
 async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     hass.data.setdefault(DOMAIN, {})
+    async def set_override(call):
+        entry_id = call.data['entry_id']
+        record = hass.data[DOMAIN].get(entry_id)
+        if not record or not record.get('cycle'):
+            raise ValueError('No active Timed Cycle controller with that entry_id')
+        await record['cycle'].async_set_override(call.data['mode'], call.data.get('hours'))
+    hass.services.async_register(DOMAIN, 'set_override', set_override, schema=vol.Schema({
+        vol.Required('entry_id'): str,
+        vol.Required('mode'): vol.In(['automatic','force_on','force_off']),
+        vol.Optional('hours'): vol.All(vol.Coerce(float), vol.Range(min=0.01,max=168)),
+    }))
     return True
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

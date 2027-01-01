@@ -1,0 +1,27 @@
+set_override:
+  name: Set timed-cycle override
+  description: Set Automatic, Force On, or Force Off. Omitting hours creates an indefinite override.
+  fields:
+    entry_id:
+      name: Controller entry ID
+      required: true
+      selector:
+        text:
+    mode:
+      name: Override mode
+      required: true
+      selector:
+        select:
+          options:
+            - automatic
+            - force_on
+            - force_off
+    hours:
+      name: Override duration (hours)
+      required: false
+      selector:
+        number:
+          min: 0.01
+          max: 168
+          step: 0.01
+          mode: box

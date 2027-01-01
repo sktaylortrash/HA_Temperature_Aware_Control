@@ -1,4 +1,4 @@
-"""Timed Cycle executor. Prototype: no verification/retries/overrides yet."""
+"""Timed-cycle executor with persistent timed/indefinite overrides."""
 import asyncio
 import logging
 from datetime import datetime, timezone
@@ -6,49 +6,67 @@ from homeassistant.helpers.storage import Store
 from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.core import callback
 from .cycle_logic import deadline_for, recovery_action, should_start
-
+from .override_logic import expiration, effective_mode, MODES
 _LOGGER = logging.getLogger(__name__)
 
 class TimedCycle:
-    """One switch, one cycle, one absolute deadline."""
     def __init__(self, hass, entry_id, switch_entity):
-        self.hass = hass
-        self.entry_id = entry_id
-        self.switch_entity = switch_entity
+        self.hass, self.entry_id, self.switch_entity = hass, entry_id, switch_entity
         self.store = Store(hass, 1, f'temperature_aware_control.{entry_id}')
         self.deadline = None
+        self.override_mode = 'automatic'
+        self.override_until = None
         self.state = 'idle'
         self._cancel = None
+        self._override_cancel = None
         self._lock = asyncio.Lock()
         self._closed = False
 
+    def _parse_time(self, raw):
+        if not raw:
+            return None
+        try:
+            value = datetime.fromisoformat(raw)
+            return value.astimezone(timezone.utc) if value.tzinfo else None
+        except (TypeError, ValueError):
+            return None
+
     async def async_initialize(self):
-        """Load persisted deadline and reconcile without starting a new cycle."""
         saved = await self.store.async_load() or {}
-        raw = saved.get('cycle_ends_at')
-        if raw:
-            try:
-                parsed = datetime.fromisoformat(raw)
-                if parsed.tzinfo is not None:
-                    self.deadline = parsed.astimezone(timezone.utc)
-            except (ValueError, TypeError):
-                _LOGGER.warning('Invalid saved deadline for %s', self.entry_id)
+        self.deadline = self._parse_time(saved.get('cycle_ends_at'))
+        mode = saved.get('override_mode', 'automatic')
+        self.override_mode = mode if mode in MODES else 'automatic'
+        self.override_until = self._parse_time(saved.get('override_until'))
         async with self._lock:
+            if effective_mode(self.override_mode, self.override_until, datetime.now(timezone.utc)) == 'automatic' and self.override_mode != 'automatic':
+                self.override_mode, self.override_until = 'automatic', None
+                await self._persist()
             await self._reconcile_locked()
+            self._schedule_override()
 
     async def _persist(self):
-        await self.store.async_save({'cycle_ends_at': self.deadline.isoformat() if self.deadline else None})
+        await self.store.async_save({
+            'cycle_ends_at': self.deadline.isoformat() if self.deadline else None,
+            'override_mode': self.override_mode,
+            'override_until': self.override_until.isoformat() if self.override_until else None,
+        })
 
     async def _command(self, action):
-        """Issue switch command; verification is a separate milestone."""
-        await self.hass.services.async_call('switch', action, {'entity_id': self.switch_entity}, blocking=True)
+        await self.hass.services.async_call('switch', action, {'entity_id':self.switch_entity}, blocking=True)
 
     def _schedule_deadline(self):
         if self._cancel:
             self._cancel()
             self._cancel = None
-        if self.deadline and not self._closed:
+        if self.deadline and not self._closed and self.override_mode == 'automatic':
             self._cancel = async_track_point_in_utc_time(self.hass, self._deadline_callback, self.deadline)
+
+    def _schedule_override(self):
+        if self._override_cancel:
+            self._override_cancel()
+            self._override_cancel = None
+        if self.override_mode != 'automatic' and self.override_until and not self._closed:
+            self._override_cancel = async_track_point_in_utc_time(self.hass, self._override_callback, self.override_until)
 
     @callback
     def _deadline_callback(self, now):
@@ -56,32 +74,47 @@ class TimedCycle:
         if not self._closed:
             self.hass.async_create_task(self.async_expire())
 
+    @callback
+    def _override_callback(self, now):
+        self._override_cancel = None
+        if not self._closed:
+            self.hass.async_create_task(self.async_expire_override())
+
     async def _reconcile_locked(self):
+        if self.override_mode == 'force_on':
+            self.state = 'override_on'
+            try:
+                await self._command('turn_on')
+            except Exception:
+                self.state = 'fault'
+                _LOGGER.exception('Failed to restore Force On for %s', self.switch_entity)
+            return
+        if self.override_mode == 'force_off':
+            self.state = 'override_off'
+            await self._stop_locked(clear_deadline=True)
+            return
         action = recovery_action(self.deadline, datetime.now(timezone.utc))
         if action == 'resume':
-            # Reassert ON after restart, without extending the original deadline.
             self.state = 'starting'
             try:
                 await self._command('turn_on')
             except Exception:
                 self.state = 'fault'
-                _LOGGER.exception('Failed to restore switch ON: %s', self.switch_entity)
-                self._schedule_deadline()
-                return
-            self.state = 'running'
+                _LOGGER.exception('Failed to resume %s', self.switch_entity)
+            else:
+                self.state = 'running'
             self._schedule_deadline()
         elif action == 'expire':
-            await self._stop_locked()
+            await self._stop_locked(clear_deadline=True)
         else:
             self.state = 'idle'
 
-    async def async_start(self, duration_minutes):
+    async def async_start(self, minutes):
         async with self._lock:
-            if self._closed or not should_start(duration_minutes, self.deadline is not None, True):
+            if self._closed or self.override_mode != 'automatic' or not should_start(minutes, self.deadline is not None, True):
                 return False
+            self.deadline = deadline_for(datetime.now(timezone.utc), minutes)
             self.state = 'starting'
-            # Persist deadline BEFORE energizing the outlet to survive a crash.
-            self.deadline = deadline_for(datetime.now(timezone.utc), duration_minutes)
             await self._persist()
             self._schedule_deadline()
             try:
@@ -89,41 +122,86 @@ class TimedCycle:
             except Exception:
                 self.state = 'fault'
                 _LOGGER.exception('Switch activation failed: %s', self.switch_entity)
-                # Best-effort off; retain deadline if shutdown fails.
-                await self._stop_locked()
+                await self._stop_locked(clear_deadline=True)
                 return False
             self.state = 'running'
             return True
 
-    async def _stop_locked(self):
+    async def _stop_locked(self, clear_deadline=True):
         self.state = 'stopping'
         try:
             await self._command('turn_off')
         except Exception:
             self.state = 'fault'
             _LOGGER.exception('Switch shutdown failed: %s', self.switch_entity)
-            # Retain expired deadline to retry at next startup; do not erase evidence.
             return False
-        self.deadline = None
+        if clear_deadline:
+            self.deadline = None
         if self._cancel:
             self._cancel()
             self._cancel = None
         await self._persist()
-        self.state = 'idle'
+        self.state = 'override_off' if self.override_mode == 'force_off' else 'idle'
         return True
 
     async def async_expire(self):
         async with self._lock:
-            if self._closed or self.deadline is None:
+            if self._closed or self.override_mode != 'automatic' or self.deadline is None:
                 return
             if self.deadline > datetime.now(timezone.utc):
                 self._schedule_deadline()
                 return
             await self._stop_locked()
 
+    async def async_set_override(self, mode, hours=None):
+        if mode not in MODES:
+            raise ValueError('Invalid mode')
+        if mode == 'automatic' and hours is not None:
+            raise ValueError('Automatic mode cannot have duration')
+        until = expiration(datetime.now(timezone.utc), hours) if mode != 'automatic' else None
+        async with self._lock:
+            if self._closed:
+                raise RuntimeError('Controller unloaded')
+            # Save the new mode first, so a restart preserves the request.
+            self.override_mode, self.override_until = mode, until
+            await self._persist()
+            self._schedule_override()
+            if self._cancel:
+                self._cancel()
+                self._cancel = None
+            if mode == 'force_on':
+                # A forced-on period replaces the previous timed cycle.
+                self.deadline = None
+                await self._persist()
+                self.state = 'override_on'
+                try:
+                    await self._command('turn_on')
+                except Exception:
+                    self.state = 'fault'
+                    _LOGGER.exception('Force On failed: %s', self.switch_entity)
+            elif mode == 'force_off':
+                await self._stop_locked()
+            else:
+                # Return to automatic without starting a new cycle.
+                await self._stop_locked()
+
+    async def async_expire_override(self):
+        async with self._lock:
+            if self._closed or self.override_mode == 'automatic':
+                return
+            if self.override_until is None:
+                return
+            if self.override_until > datetime.now(timezone.utc):
+                self._schedule_override()
+                return
+            self.override_mode, self.override_until = 'automatic', None
+            await self._persist()
+            # No immediate new heating cycle on expiration.
+            await self._stop_locked()
+
     async def async_shutdown(self):
-        """Unload callbacks; do not turn off an active cycle on integration reload."""
         self._closed = True
-        if self._cancel:
-            self._cancel()
-            self._cancel = None
+        for cancel in (self._cancel, self._override_cancel):
+            if cancel:
+                cancel()
+        self._cancel = self._override_cancel = None
