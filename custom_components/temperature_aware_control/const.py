@@ -18,3 +18,7 @@ DEFAULT_BANDS = [
 ]
 CONF_SWITCH = 'controlled_switch'
 CONF_EXECUTION = 'enable_execution'
+CONF_VERIFY_DELAY = 'verification_delay_seconds'
+CONF_RETRIES = 'retry_attempts'
+CONF_RETRY_DELAY = 'retry_delay_seconds'
+CONF_MOBILE_SERVICE = 'mobile_notify_service'

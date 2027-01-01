@@ -7,12 +7,19 @@ from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.core import callback
 from .cycle_logic import deadline_for, recovery_action, should_start
 from .override_logic import expiration, effective_mode, MODES
+from .verification import matches, attempt_count
 _LOGGER = logging.getLogger(__name__)
 
 class TimedCycle:
-    def __init__(self, hass, entry_id, switch_entity):
+    def __init__(self, hass, entry_id, switch_entity, verify_delay=5, retries=2, retry_delay=5, mobile_service=None):
         self.hass, self.entry_id, self.switch_entity = hass, entry_id, switch_entity
         self.store = Store(hass, 1, f'temperature_aware_control.{entry_id}')
+        self.verify_delay = float(verify_delay)
+        self.retries = int(retries)
+        self.retry_delay = float(retry_delay)
+        self.mobile_service = mobile_service
+        if not 1 <= self.verify_delay <= 60 or not 0 <= self.retries <= 5 or not 1 <= self.retry_delay <= 60:
+            raise ValueError('Invalid verification settings')
         self.deadline = None
         self.override_mode = 'automatic'
         self.override_until = None
@@ -51,8 +58,42 @@ class TimedCycle:
             'override_until': self.override_until.isoformat() if self.override_until else None,
         })
 
+    async def _notify_fault(self, message):
+        """Best-effort persistent and optional mobile notifications."""
+        title = f'Temperature-Aware Control fault: {self.switch_entity}'
+        try:
+            await self.hass.services.async_call('persistent_notification','create',
+                {'title':title,'message':message,'notification_id':f'tac_{self.entry_id}'}, blocking=True)
+        except Exception:
+            _LOGGER.exception('Persistent notification failed')
+        if self.mobile_service:
+            try:
+                await self.hass.services.async_call('notify',self.mobile_service,
+                    {'title':title,'message':message},blocking=True)
+            except Exception:
+                _LOGGER.exception('Mobile notification failed')
+
     async def _command(self, action):
-        await self.hass.services.async_call('switch', action, {'entity_id':self.switch_entity}, blocking=True)
+        """Issue and verify switch state with bounded retries."""
+        desired = 'on' if action == 'turn_on' else 'off'
+        error = None
+        for index in range(attempt_count(self.retries)):
+            try:
+                await self.hass.services.async_call('switch', action,
+                    {'entity_id': self.switch_entity}, blocking=True)
+                await asyncio.sleep(self.verify_delay)
+                current = self.hass.states.get(self.switch_entity)
+                if matches(current.state if current else None, desired):
+                    return
+                error = f'Expected {desired}, observed {current.state if current else "missing"}'
+            except Exception as exc:
+                error = f'{type(exc).__name__}: {exc}'
+            if index < self.retries:
+                await asyncio.sleep(self.retry_delay)
+        message = f'Failed to set {self.switch_entity} {desired} after {attempt_count(self.retries)} attempts. {error}'
+        _LOGGER.error(message)
+        await self._notify_fault(message)
+        raise RuntimeError(message)
 
     def _schedule_deadline(self):
         if self._cancel:

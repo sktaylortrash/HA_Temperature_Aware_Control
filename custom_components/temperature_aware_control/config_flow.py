@@ -7,7 +7,7 @@ from .const import (DOMAIN, CONF_CONTROLLER_NAME, CONF_PRIMARY_SENSOR,
                     CONF_BACKUP_SENSOR, CONF_BACKUP_ADJUSTMENT, CONF_BANDS, DEFAULT_BANDS,
                      CONF_INTERVAL, CONF_ALIGNMENT, CONF_STARTUP_DELAY,
                      DEFAULT_INTERVAL, DEFAULT_ALIGNMENT, DEFAULT_STARTUP_DELAY,
-                     CONF_SWITCH, CONF_EXECUTION)
+                     CONF_SWITCH, CONF_EXECUTION, CONF_VERIFY_DELAY, CONF_RETRIES, CONF_RETRY_DELAY, CONF_MOBILE_SERVICE)
 from .environment import validate_bands
 
 class TemperatureAwareControlConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -84,7 +84,7 @@ class TemperatureAwareControlConfigFlow(config_entries.ConfigFlow, domain=DOMAIN
             self._values.update(user_input)
             if self._values.get(CONF_EXECUTION) and not self._values.get(CONF_SWITCH):
                 return self.async_show_form(step_id='equipment', data_schema=self._equipment_schema(), errors={'base':'switch_required'})
-            return self.async_create_entry(title=self._values[CONF_CONTROLLER_NAME], data=self._values)
+            return await self.async_step_reliability()
         return self.async_show_form(step_id='equipment', data_schema=self._equipment_schema())
 
     def _equipment_schema(self):
@@ -92,3 +92,14 @@ class TemperatureAwareControlConfigFlow(config_entries.ConfigFlow, domain=DOMAIN
             vol.Optional(CONF_SWITCH): selector.EntitySelector(selector.EntitySelectorConfig(domain='switch')),
             vol.Required(CONF_EXECUTION, default=False): bool,
         })
+
+    async def async_step_reliability(self, user_input=None):
+        if user_input is not None:
+            self._values.update(user_input)
+            return self.async_create_entry(title=self._values[CONF_CONTROLLER_NAME], data=self._values)
+        return self.async_show_form(step_id='reliability', data_schema=vol.Schema({
+            vol.Required(CONF_VERIFY_DELAY, default=5): vol.All(vol.Coerce(int),vol.Range(min=1,max=60)),
+            vol.Required(CONF_RETRIES, default=2): vol.All(vol.Coerce(int),vol.Range(min=0,max=5)),
+            vol.Required(CONF_RETRY_DELAY, default=5): vol.All(vol.Coerce(int),vol.Range(min=1,max=60)),
+            vol.Optional(CONF_MOBILE_SERVICE): str,
+        }))

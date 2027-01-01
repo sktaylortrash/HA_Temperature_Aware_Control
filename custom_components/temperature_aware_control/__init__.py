@@ -10,7 +10,7 @@ from .const import (DOMAIN, CONF_PRIMARY_SENSOR, CONF_BACKUP_SENSOR,
                     CONF_BACKUP_ADJUSTMENT, CONF_BANDS, DEFAULT_BANDS,
                     CONF_INTERVAL, CONF_ALIGNMENT, CONF_STARTUP_DELAY,
                     DEFAULT_INTERVAL, DEFAULT_ALIGNMENT, DEFAULT_STARTUP_DELAY,
-                    CONF_SWITCH, CONF_EXECUTION)
+                    CONF_SWITCH, CONF_EXECUTION, CONF_VERIFY_DELAY, CONF_RETRIES, CONF_RETRY_DELAY, CONF_MOBILE_SERVICE)
 from .environment import evaluate, validate_bands
 from .scheduling import next_aligned, next_relative
 from .cycle import TimedCycle
@@ -53,7 +53,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             if other.entry_id != entry.entry_id and other.state.value == 'loaded' and other.data.get(CONF_EXECUTION) and other.data.get(CONF_SWITCH) == switch:
                 raise ValueError('Controlled switch is already assigned to another loaded controller')
     hass.data.setdefault(DOMAIN, {})
-    cycle = TimedCycle(hass, entry.entry_id, switch) if enabled else None
+    cycle = TimedCycle(hass, entry.entry_id, switch,
+         verify_delay=settings.get(CONF_VERIFY_DELAY, 5),
+         retries=settings.get(CONF_RETRIES, 2),
+         retry_delay=settings.get(CONF_RETRY_DELAY, 5),
+         mobile_service=settings.get(CONF_MOBILE_SERVICE) or None) if enabled else None
     # Reconcile persisted cycle before registering future scheduled evaluations.
     if cycle:
         await cycle.async_initialize()

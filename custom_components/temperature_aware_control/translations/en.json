@@ -38,6 +38,16 @@
           "controlled_switch": "Controlled switch",
           "enable_execution": "Enable actual switch commands (experimental)"
         }
+      },
+      "reliability": {
+        "title": "Switch verification and notifications",
+        "description": "Each command is checked against the reported switch state. Optional mobile service is the part after notify., e.g. mobile_app_phone.",
+        "data": {
+          "verification_delay_seconds": "Verification delay (seconds)",
+          "retry_attempts": "Retries after initial command",
+          "retry_delay_seconds": "Delay between retries (seconds)",
+          "mobile_notify_service": "Optional notify service name (without notify.)"
+        }
       }
     },
     "error": {
