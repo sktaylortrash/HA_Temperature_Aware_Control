@@ -2,8 +2,9 @@
 import asyncio
 from datetime import datetime, timedelta, timezone
 from .retry_engine import SimulatedSwitchExecutor, run_with_retries
+from homeassistant.helpers.storage import Store
 
-SCENARIOS = ("on_failure", "off_failure", "both_failures", "on_retry_success", "off_retry_success")
+SCENARIOS = ("on_failure", "off_failure", "both_failures", "on_retry_success", "off_retry_success", "restart_interruption")
 
 class Diagnostic:
     def __init__(self, hass, cycle, changed):
@@ -18,6 +19,7 @@ class Diagnostic:
         self._timeout = None
         self._closed = False
         self._reserved = False
+        self._marker = Store(hass, 1, f"temperature_aware_control.diagnostic.{cycle.entry_id}")
 
     @property
     def active(self):
@@ -25,6 +27,32 @@ class Diagnostic:
 
     def _changed(self):
         self.changed()
+
+    async def recover_marker(self):
+        """Report evidence from a previous interruption; never restore a session."""
+        saved = await self._marker.async_load() or {}
+        if saved.get('scenario') != 'restart_interruption':
+            return
+        # Recovery is observational: never command a switch or start a cycle.
+        safe = (self.cycle.state == 'idle' and self.cycle.deadline is None
+                and self.cycle.override_mode == 'automatic'
+                and not self.cycle.diagnostic_active)
+        self.status = 'passed' if safe else 'failed'
+        self.last_command = 'restart_interruption'
+        self.last_result = 'recovered' if safe else 'controller_not_idle'
+        self.attempts = 0
+        await self._marker.async_remove()
+        self._changed()
+        title = f'[TEST] Temperature-Aware Control: Diagnostic Restart Recovery'
+        message = (f'Restart interruption {self.status}; session restored: no; '
+                   f'controller state: {self.cycle.state}; diagnostic switch commands: 0.')
+        try:
+            await self.hass.services.async_call('persistent_notification', 'create',
+                {'title': title, 'message': message,
+                 'notification_id': f'tac_restart_test_{self.cycle.entry_id}'}, blocking=True)
+        except Exception:
+            # Notification failure must not block controller startup.
+            pass
 
     async def start(self, scenario):
         if scenario not in SCENARIOS:
@@ -38,6 +66,12 @@ class Diagnostic:
             physical = self.hass.states.get(self.cycle.switch_entity)
             if physical is None or physical.state != "off":
                 raise ValueError("Physical switch must report off")
+            if scenario == 'restart_interruption':
+                await self._marker.async_save({
+                    'scenario': scenario,
+                    'started_at': datetime.now(timezone.utc).isoformat(),
+                    'expected_interruption': True,
+                })
             self.cycle.diagnostic_active = True
             self._reserved = True
             self.scenario = scenario
@@ -71,6 +105,13 @@ class Diagnostic:
 
     async def _run(self, scenario):
         try:
+            if scenario == 'restart_interruption':
+                self.status = 'waiting_for_restart'
+                self._changed()
+                await asyncio.sleep(120)
+                self.status = 'expired'
+                await self._marker.async_remove()
+                return
             executor = SimulatedSwitchExecutor(scenario)
             if scenario == "on_failure":
                 ok = await self._verify(executor, "turn_on")

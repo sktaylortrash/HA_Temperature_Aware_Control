@@ -89,6 +89,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data[DOMAIN][entry.entry_id] = {'cycle': cycle, 'override_hours': 1.0, 'next_evaluation': None, 'environment': None, 'simulation_mode': 'normal', 'simulation_until': None}
     diagnostic = Diagnostic(hass, cycle, notify) if cycle else None
     hass.data[DOMAIN][entry.entry_id]['diagnostic'] = diagnostic
+    if diagnostic:
+        await diagnostic.recover_marker()
 
     @callback
     def update():

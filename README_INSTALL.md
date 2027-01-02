@@ -46,3 +46,18 @@ python -m unittest discover -s /path/to/repository/tests -v
 Before unloading entities, the controller now requests switch OFF and verifies it using the shared retry engine. If OFF verification fails, unload is rejected and a fault notification is generated. Successful unload retains the absolute persisted cycle/override deadline, so the next setup can reconcile it without extending the cycle. This intentionally causes a brief OFF interruption during an active cycle configuration reload; an unexpired cycle may turn back ON after successful reload. A full Home Assistant restart is different: Home Assistant cannot run the unload callback when abruptly powered off, so physical switch power behavior is device-dependent.
 
 This is a fail-closed policy for a normal integration unload, **not a guarantee of physical safety on crash or power loss**. Do not connect actual heating equipment until runtime testing confirms the behavior.
+
+## Restart interruption diagnostic
+
+New scenario: `restart_interruption`. Start only when the controller is idle, automatic, no active cycle deadline, fault OK, and the spare switch off. The diagnostic writes a small per-controller marker, enters `waiting_for_restart`, and waits for 120 seconds. It does not command the switch. Scheduled evaluations are suppressed while the diagnostic is active. Restart Home Assistant while the diagnostic status says `waiting_for_restart` and before the 120 seconds expire.
+
+```yaml
+action: temperature_aware_control.run_verification_diagnostic
+data:
+  entry_id: 01MB9NMX1APFQ06WBXERAZE1YC
+  scenario: restart_interruption
+```
+
+After restart, the marker is consumed and removed; no diagnostic session is restored. Diagnostic status reports `passed` only if the controller is idle, in automatic mode, and has no active deadline at the time of marker recovery. Otherwise it reports `failed`. A `[TEST]` persistent notification reports the result. This does not suppress the integration's normal startup evaluation; a subsequent legitimate cycle may begin after startup delay. If you do not restart within 120 seconds, the scenario expires and clears its marker.
+
+**Limitations:** This tests recovery of diagnostic state, not a guarantee that all physical switch operations are prevented during a Home Assistant restart. A restart can invoke the integration's normal unload safety OFF command; the diagnostic itself does not issue one. Keep equipment disconnected.

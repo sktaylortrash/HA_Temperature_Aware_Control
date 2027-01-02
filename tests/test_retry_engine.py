@@ -20,6 +20,25 @@ def load(name):
     spec.loader.exec_module(mod)
     return mod
 
+# Lightweight Store stub: these tests run without Home Assistant installed.
+class MemoryStore:
+    data = {}
+    def __init__(self, hass, version, key):
+        self.key = key
+    async def async_load(self):
+        return self.data.get(self.key)
+    async def async_save(self, value):
+        self.data[self.key] = value
+    async def async_remove(self):
+        self.data.pop(self.key, None)
+
+ha = types.ModuleType('homeassistant')
+helpers = types.ModuleType('homeassistant.helpers')
+storage = types.ModuleType('homeassistant.helpers.storage')
+storage.Store = MemoryStore
+sys.modules.update({'homeassistant': ha, 'homeassistant.helpers': helpers,
+                    'homeassistant.helpers.storage': storage})
+
 engine = load('retry_engine')
 diagnostic_module = load('verification_diagnostic')
 
@@ -133,6 +152,50 @@ class RetryTests(unittest.IsolatedAsyncioTestCase):
         except asyncio.CancelledError:
             pass
         self.assertFalse(cycle.diagnostic_active)
+
+
+    async def test_restart_interruption_marker_and_recovery(self):
+        MemoryStore.data.clear()
+        hass = Mock()
+        hass.loop = asyncio.get_running_loop()
+        hass.async_create_task = asyncio.create_task
+        hass.services.async_call = AsyncMock()
+        hass.states.get.return_value = Mock(state='off')
+        cycle = Mock(_lock=asyncio.Lock(), state='idle', deadline=None,
+                     override_mode='automatic', retries=2, retry_delay=0,
+                     switch_entity='switch.test', entry_id='restart-test',
+                     diagnostic_active=False)
+        d = diagnostic_module.Diagnostic(hass, cycle, Mock())
+        await d.start('restart_interruption')
+        await asyncio.sleep(0)
+        self.assertEqual(d.status, 'waiting_for_restart')
+        self.assertTrue(cycle.diagnostic_active)
+        self.assertTrue(MemoryStore.data)
+        d.close()
+        try:
+            await d._task
+        except asyncio.CancelledError:
+            pass
+        restored = diagnostic_module.Diagnostic(hass, cycle, Mock())
+        await restored.recover_marker()
+        self.assertEqual(restored.status, 'passed')
+        self.assertEqual(restored.scenario, 'normal')
+        self.assertFalse(MemoryStore.data)
+        self.assertEqual(hass.services.async_call.await_count, 1)
+        self.assertEqual(hass.services.async_call.await_args.args[0], 'persistent_notification')
+
+    async def test_restart_recovery_not_idle_fails_without_switch_call(self):
+        MemoryStore.data.clear()
+        hass = Mock()
+        hass.services.async_call = AsyncMock()
+        cycle = Mock(state='running', deadline=object(), override_mode='automatic',
+                     diagnostic_active=False, entry_id='bad-recovery')
+        d = diagnostic_module.Diagnostic(hass, cycle, Mock())
+        await d._marker.async_save({'scenario': 'restart_interruption'})
+        await d.recover_marker()
+        self.assertEqual(d.status, 'failed')
+        self.assertFalse(MemoryStore.data)
+        self.assertNotEqual(hass.services.async_call.await_args.args[0], 'switch')
 
 if __name__ == '__main__':
     unittest.main()
