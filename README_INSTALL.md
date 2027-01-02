@@ -89,3 +89,13 @@ Safety rules for changing the switch:
 - Other settings and persisted cycle/override state remain intact. No switch change is allowed while a cycle is active.
 
 Keep both switches disconnected from equipment during reassignment and testing. Verify the old switch stays Off and the new switch completes a one-minute cycle. This is a development overlay; Home Assistant runtime validation is still required.
+
+## TAC-060: Persistent fault tracking
+
+This update extends the existing controller Store record with `fault` and `last_resolved_fault`. It preserves cycle deadlines, overrides, shutdown_pending and retry counts. An older record with shutdown_pending but no fault is migrated to a shutdown_verification_failed record. An unresolved fault takes priority during startup reconciliation and must be verified OFF before it is cleared.
+
+New read-only sensors: Active fault type, Fault since, Last fault attempt, Fault attempts, Last resolved fault, Last fault resolution. These are per-controller and event-driven. Timestamp sensors are stored as ISO datetimes.
+
+The current scope records activation and shutdown verification faults; TAC-061 will add availability monitoring. This is not a new failure-injection scenario. Do not disconnect the standalone plug solely to test persistence; first verify entities and normal cycle behavior. Restart persistence of a live fault has not yet been validated in Home Assistant.
+
+Validation: 20 isolated and structural tests passed; syntax and ZIP checks passed. These are not full Home Assistant integration tests.

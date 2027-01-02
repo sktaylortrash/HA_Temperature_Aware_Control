@@ -4,6 +4,9 @@ from .entity_base import ControllerEntity
 
 LABELS = {
     'diagnostic_status':'Diagnostic status', 'diagnostic_result':'Diagnostic result',
+    'active_fault_type':'Active fault type', 'fault_since':'Fault since',
+    'fault_last_attempt':'Last fault attempt', 'fault_attempts':'Fault attempts',
+    'last_resolved_fault':'Last resolved fault', 'last_fault_resolution':'Last fault resolution',
     'status':'Status', 'temperature':'Effective temperature', 'source':'Temperature source',
     'duration':'Selected duration', 'cycle_end':'Cycle ends at',
     'next_evaluation':'Next evaluation', 'override_until':'Override expires at',
@@ -17,7 +20,7 @@ class ControllerSensor(ControllerEntity, SensorEntity):
             self._attr_device_class = 'temperature'
         elif key == 'duration':
             self._attr_native_unit_of_measurement = 'min'
-        elif key in ('cycle_end','next_evaluation','override_until','simulation_until','last_state_change'):
+        elif key in ('cycle_end','next_evaluation','override_until','simulation_until','last_state_change','fault_since','fault_last_attempt','last_fault_resolution'):
             self._attr_device_class = 'timestamp'
 
     @property
@@ -30,6 +33,24 @@ class ControllerSensor(ControllerEntity, SensorEntity):
                     f"attempts={diagnostic.attempts}") if diagnostic else None
         result = self.record.get('environment')
         cycle = self.cycle
+        if self.key.startswith('fault_') or self.key in ('active_fault_type','last_resolved_fault','last_fault_resolution'):
+            if cycle is None:
+                return None
+            fault = cycle.fault or {}
+            resolved = cycle.last_resolved_fault or {}
+            values = {
+                'active_fault_type': fault.get('type') or 'none',
+                'fault_since': fault.get('first_occurred'),
+                'fault_last_attempt': fault.get('last_attempt'),
+                'fault_attempts': fault.get('attempts', 0),
+                'last_resolved_fault': resolved.get('type') or 'none',
+                'last_fault_resolution': resolved.get('resolved_at'),
+            }
+            value = values.get(self.key)
+            if self.key in ('fault_since','fault_last_attempt','last_fault_resolution') and value:
+                from datetime import datetime
+                return datetime.fromisoformat(value)
+            return value
         if self.key == 'status': return cycle.state if cycle else 'evaluation_only'
         if self.key == 'temperature': return result.celsius if result else None
         if self.key == 'source': return result.source if result else None

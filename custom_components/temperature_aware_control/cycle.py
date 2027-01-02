@@ -32,6 +32,8 @@ class TimedCycle:
         self._recovery_cancel = None
         self.shutdown_pending = False
         self.shutdown_attempts = 0
+        self.fault = None
+        self.last_resolved_fault = None
         self._lock = asyncio.Lock()
         self._closed = False
         self.diagnostic_active = False
@@ -66,6 +68,12 @@ class TimedCycle:
         self.deadline = self._parse_time(saved.get('cycle_ends_at'))
         self.shutdown_pending = bool(saved.get('shutdown_pending', False))
         self.shutdown_attempts = int(saved.get('shutdown_attempts', 0))
+        self.fault = saved.get('fault') if isinstance(saved.get('fault'), dict) and saved['fault'].get('active') else None
+        self.last_resolved_fault = saved.get('last_resolved_fault')
+        if self.shutdown_pending and not self.fault:
+            self._set_fault('shutdown_verification_failed', 'off', self._observed())
+        elif self.fault and self.fault.get('required_state') == 'off':
+            self.shutdown_pending = True
         mode = saved.get('override_mode', 'automatic')
         self.override_mode = mode if mode in MODES else 'automatic'
         self.override_until = self._parse_time(saved.get('override_until'))
@@ -83,8 +91,32 @@ class TimedCycle:
             'override_until': self.override_until.isoformat() if self.override_until else None,
             'shutdown_pending': self.shutdown_pending,
             'shutdown_attempts': self.shutdown_attempts,
+            'fault': self.fault,
+            'last_resolved_fault': self.last_resolved_fault,
         })
         self._notify()
+
+    def _observed(self):
+        state = self.hass.states.get(self.switch_entity)
+        return state.state if state else 'missing'
+
+    def _set_fault(self, kind, required_state, observed_state):
+        now = datetime.now(timezone.utc).isoformat()
+        if self.fault and self.fault.get('type') == kind:
+            self.fault.update(last_attempt=now, attempts=self.shutdown_attempts,
+                              observed_state=observed_state)
+        else:
+            self.fault = dict(active=True, type=kind, first_occurred=now,
+                              last_attempt=now, attempts=self.shutdown_attempts,
+                              required_state=required_state, observed_state=observed_state)
+        self._notify()
+
+    def _resolve_fault(self):
+        if self.fault:
+            self.last_resolved_fault = dict(type=self.fault['type'],
+                resolved_at=datetime.now(timezone.utc).isoformat())
+            self.fault = None
+            self._notify()
 
     async def _notify_fault(self, message):
         """Best-effort persistent and optional mobile notifications."""
@@ -140,12 +172,14 @@ class TimedCycle:
                 await self._command('turn_off', notify_failure=False)
             except Exception:
                 self.shutdown_attempts += 1
+                self._set_fault('shutdown_verification_failed', 'off', self._observed())
                 self.state = 'fault'
                 await self._persist()
                 self._schedule_shutdown_recovery()
                 return
             self.shutdown_pending = False
             self.shutdown_attempts = 0
+            self._resolve_fault()
             self.deadline = None
             if self._cancel:
                 self._cancel()
@@ -181,7 +215,7 @@ class TimedCycle:
             self.hass.async_create_task(self.async_expire_override())
 
     async def _reconcile_locked(self):
-        if self.shutdown_pending:
+        if self.shutdown_pending or self.fault:
             await self._stop_locked(clear_deadline=True)
             return
         if self.override_mode == 'force_on':
@@ -189,6 +223,8 @@ class TimedCycle:
             try:
                 await self._command('turn_on')
             except Exception:
+                self._set_fault('activation_failed', 'on', self._observed())
+                await self._persist()
                 self.state = 'fault'
                 _LOGGER.exception('Failed to restore Force On for %s', self.switch_entity)
             return
@@ -202,6 +238,8 @@ class TimedCycle:
             try:
                 await self._command('turn_on')
             except Exception:
+                self._set_fault('activation_failed', 'on', self._observed())
+                await self._persist()
                 self.state = 'fault'
                 _LOGGER.exception('Failed to resume %s', self.switch_entity)
             else:
@@ -228,6 +266,8 @@ class TimedCycle:
             try:
                 await self._command('turn_on')
             except Exception:
+                self._set_fault('activation_failed', 'on', self._observed())
+                await self._persist()
                 self.state = 'fault'
                 _LOGGER.exception('Switch activation failed: %s', self.switch_entity)
                 await self._stop_locked(clear_deadline=True)
@@ -244,12 +284,14 @@ class TimedCycle:
         except Exception:
             self.state = 'fault'
             self.shutdown_attempts += 1
+            self._set_fault('shutdown_verification_failed', 'off', self._observed())
             await self._persist()
             self._schedule_shutdown_recovery()
             _LOGGER.exception('Switch shutdown failed: %s', self.switch_entity)
             return False
         self.shutdown_pending = False
         self.shutdown_attempts = 0
+        self._resolve_fault()
         if self._recovery_cancel:
             self._recovery_cancel()
             self._recovery_cancel = None
