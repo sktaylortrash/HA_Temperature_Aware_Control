@@ -61,3 +61,18 @@ data:
 After restart, the marker is consumed and removed; no diagnostic session is restored. Diagnostic status reports `passed` only if the controller is idle, in automatic mode, and has no active deadline at the time of marker recovery. Otherwise it reports `failed`. A `[TEST]` persistent notification reports the result. This does not suppress the integration's normal startup evaluation; a subsequent legitimate cycle may begin after startup delay. If you do not restart within 120 seconds, the scenario expires and clears its marker.
 
 **Limitations:** This tests recovery of diagnostic state, not a guarantee that all physical switch operations are prevented during a Home Assistant restart. A restart can invoke the integration's normal unload safety OFF command; the diagnostic itself does not issue one. Keep equipment disconnected.
+
+## P0 production safety hardening (development build)
+
+- On startup with no persisted active cycle, an ON, unknown, or unavailable switch is commanded OFF and verified before the controller becomes idle.
+- Shutdown intent (`shutdown_pending`) and retry count are persisted with existing cycle/override state. On exhausted OFF verification, controller enters `fault`, blocks new cycles/override changes, and schedules retry after 60, 120, 240 then 300 seconds (capped).
+- A subsequent verified OFF clears pending intent and reports recovery. Startup prioritizes any pending OFF requirement over cycle resumption.
+- This does not guarantee OFF when the device is physically unreachable, nor during power loss. Do not connect real equipment until verified in Home Assistant.
+
+### Runtime validation order
+1. Keep spare plug disconnected; restart and confirm both controllers load, no new logs, status idle, fault OK, switch off.
+2. With no active cycle, manually turn the spare plug ON and restart Home Assistant; after startup reconciliation it should turn OFF. This is a real switch command test.
+3. Run one normal 1-minute cycle; confirm OFF and cleared deadline.
+4. Do not deliberately make the multi-interface device unavailable. Persistent retry recovery is not yet validated against a real failure.
+
+This is a source overlay, not a full repository. Preserve unrelated files. The added P0 contract checks are static; 14 total tests passed but hardware failure handling still requires runtime verification.

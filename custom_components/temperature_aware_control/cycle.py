@@ -1,7 +1,7 @@
 """Timed-cycle executor with persistent timed/indefinite overrides."""
 import asyncio
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from homeassistant.helpers.storage import Store
 from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.core import callback
@@ -29,6 +29,9 @@ class TimedCycle:
         self.state = 'idle'
         self._cancel = None
         self._override_cancel = None
+        self._recovery_cancel = None
+        self.shutdown_pending = False
+        self.shutdown_attempts = 0
         self._lock = asyncio.Lock()
         self._closed = False
         self.diagnostic_active = False
@@ -61,6 +64,8 @@ class TimedCycle:
     async def async_initialize(self):
         saved = await self.store.async_load() or {}
         self.deadline = self._parse_time(saved.get('cycle_ends_at'))
+        self.shutdown_pending = bool(saved.get('shutdown_pending', False))
+        self.shutdown_attempts = int(saved.get('shutdown_attempts', 0))
         mode = saved.get('override_mode', 'automatic')
         self.override_mode = mode if mode in MODES else 'automatic'
         self.override_until = self._parse_time(saved.get('override_until'))
@@ -76,6 +81,8 @@ class TimedCycle:
             'cycle_ends_at': self.deadline.isoformat() if self.deadline else None,
             'override_mode': self.override_mode,
             'override_until': self.override_until.isoformat() if self.override_until else None,
+            'shutdown_pending': self.shutdown_pending,
+            'shutdown_attempts': self.shutdown_attempts,
         })
         self._notify()
 
@@ -94,7 +101,7 @@ class TimedCycle:
             except Exception:
                 _LOGGER.exception('Mobile notification failed')
 
-    async def _command(self, action):
+    async def _command(self, action, notify_failure=True):
         """Issue and verify switch state with bounded retries."""
         result = await run_with_retries(self._real_executor, action,
             self.retries, self.retry_delay, self.verify_delay)
@@ -104,8 +111,48 @@ class TimedCycle:
         message = (f'Failed to set {self.switch_entity} {desired} after '
                    f'{result.attempts} attempts. {result.error}')
         _LOGGER.error(message)
-        await self._notify_fault(message)
+        if notify_failure:
+            await self._notify_fault(message)
         raise RuntimeError(message)
+
+    def _schedule_shutdown_recovery(self):
+        if self._recovery_cancel:
+            self._recovery_cancel()
+            self._recovery_cancel = None
+        if self.shutdown_pending and not self._closed:
+            # 60, 120, 240, then capped at 300 seconds.
+            delay = min(300, 60 * (2 ** min(max(self.shutdown_attempts - 1, 0), 3)))
+            when = datetime.now(timezone.utc) + timedelta(seconds=delay)
+            self._recovery_cancel = async_track_point_in_utc_time(
+                self.hass, self._recovery_callback, when)
+
+    @callback
+    def _recovery_callback(self, now):
+        self._recovery_cancel = None
+        if not self._closed and self.shutdown_pending:
+            self.hass.async_create_task(self.async_retry_shutdown())
+
+    async def async_retry_shutdown(self):
+        async with self._lock:
+            if self._closed or not self.shutdown_pending:
+                return
+            try:
+                await self._command('turn_off', notify_failure=False)
+            except Exception:
+                self.shutdown_attempts += 1
+                self.state = 'fault'
+                await self._persist()
+                self._schedule_shutdown_recovery()
+                return
+            self.shutdown_pending = False
+            self.shutdown_attempts = 0
+            self.deadline = None
+            if self._cancel:
+                self._cancel()
+                self._cancel = None
+            await self._persist()
+            self.state = 'idle' if self.override_mode == 'automatic' else 'override_off'
+            await self._notify_fault('Shutdown recovery succeeded: switch verified OFF.')
 
     def _schedule_deadline(self):
         if self._cancel:
@@ -134,6 +181,9 @@ class TimedCycle:
             self.hass.async_create_task(self.async_expire_override())
 
     async def _reconcile_locked(self):
+        if self.shutdown_pending:
+            await self._stop_locked(clear_deadline=True)
+            return
         if self.override_mode == 'force_on':
             self.state = 'override_on'
             try:
@@ -160,11 +210,16 @@ class TimedCycle:
         elif action == 'expire':
             await self._stop_locked(clear_deadline=True)
         else:
-            self.state = 'idle'
+            # No persisted cycle must never silently imply the plug is OFF.
+            observed = self.hass.states.get(self.switch_entity)
+            if observed is None or observed.state != 'off':
+                await self._stop_locked(clear_deadline=True)
+            else:
+                self.state = 'idle'
 
     async def async_start(self, minutes):
         async with self._lock:
-            if self._closed or self.diagnostic_active or self.override_mode != 'automatic' or not should_start(minutes, self.deadline is not None, True):
+            if self._closed or self.shutdown_pending or self.state == 'fault' or self.diagnostic_active or self.override_mode != 'automatic' or not should_start(minutes, self.deadline is not None, True):
                 return False
             self.deadline = deadline_for(datetime.now(timezone.utc), minutes)
             self.state = 'starting'
@@ -181,13 +236,23 @@ class TimedCycle:
             return True
 
     async def _stop_locked(self, clear_deadline=True):
+        self.shutdown_pending = True
+        await self._persist()
         self.state = 'stopping'
         try:
             await self._command('turn_off')
         except Exception:
             self.state = 'fault'
+            self.shutdown_attempts += 1
+            await self._persist()
+            self._schedule_shutdown_recovery()
             _LOGGER.exception('Switch shutdown failed: %s', self.switch_entity)
             return False
+        self.shutdown_pending = False
+        self.shutdown_attempts = 0
+        if self._recovery_cancel:
+            self._recovery_cancel()
+            self._recovery_cancel = None
         if clear_deadline:
             self.deadline = None
         if self._cancel:
@@ -217,6 +282,8 @@ class TimedCycle:
                 raise RuntimeError('Controller unloaded')
             if self.diagnostic_active:
                 raise RuntimeError('Override changes disabled during diagnostics')
+            if self.shutdown_pending or self.state == 'fault':
+                raise RuntimeError('Cannot change override while shutdown fault is unresolved')
             # Save the new mode first, so a restart preserves the request.
             self.override_mode, self.override_until = mode, until
             await self._persist()
@@ -272,15 +339,15 @@ class TimedCycle:
             # Keep the absolute cycle and override deadlines in storage.
             # Prevent any callbacks from re-energizing while unloading.
             self._closed = True
-            for cancel in (self._cancel, self._override_cancel):
+            for cancel in (self._cancel, self._override_cancel, self._recovery_cancel):
                 if cancel:
                     cancel()
-            self._cancel = self._override_cancel = None
+            self._cancel = self._override_cancel = self._recovery_cancel = None
             return True
 
     async def async_shutdown(self):
         self._closed = True
-        for cancel in (self._cancel, self._override_cancel):
+        for cancel in (self._cancel, self._override_cancel, self._recovery_cancel):
             if cancel:
                 cancel()
-        self._cancel = self._override_cancel = None
+        self._cancel = self._override_cancel = self._recovery_cancel = None
