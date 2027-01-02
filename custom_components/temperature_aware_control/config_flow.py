@@ -164,7 +164,7 @@ class TemperatureAwareControlOptionsFlow(config_entries.OptionsFlow):
             if user_input[CONF_ALIGNMENT] and 1440 % user_input[CONF_INTERVAL]:
                 return self.async_show_form(step_id='schedule', data_schema=self._schedule_schema(), errors={'base':'invalid_alignment'})
             self._values.update(user_input)
-            return await self.async_step_reliability()
+            return await self.async_step_equipment()
         return self.async_show_form(step_id='schedule', data_schema=self._schedule_schema())
 
     def _schedule_schema(self):
@@ -172,6 +172,42 @@ class TemperatureAwareControlOptionsFlow(config_entries.OptionsFlow):
             vol.Required(CONF_INTERVAL, default=self.current(CONF_INTERVAL,DEFAULT_INTERVAL)): vol.All(vol.Coerce(int),vol.Range(min=1,max=1440)),
             vol.Required(CONF_ALIGNMENT, default=self.current(CONF_ALIGNMENT,DEFAULT_ALIGNMENT)): bool,
             vol.Required(CONF_STARTUP_DELAY, default=self.current(CONF_STARTUP_DELAY,DEFAULT_STARTUP_DELAY)): vol.All(vol.Coerce(int),vol.Range(min=0,max=600)),
+        })
+
+    async def async_step_equipment(self, user_input=None):
+        """Allow safe switch reassignment while controller is completely idle."""
+        if user_input is not None:
+            new_switch = user_input[CONF_SWITCH]
+            old_switch = self.current(CONF_SWITCH)
+            if new_switch != old_switch:
+                record = self.hass.data.get('temperature_aware_control', {}).get(self.config_entry.entry_id, {})
+                cycle = record.get('cycle')
+                if (cycle is None or cycle.state != 'idle' or cycle.deadline is not None
+                        or cycle.override_mode != 'automatic' or cycle.shutdown_pending
+                        or cycle.diagnostic_active):
+                    return self.async_show_form(step_id='equipment',
+                        data_schema=self._equipment_schema(), errors={'base': 'controller_not_idle'})
+                old_state = self.hass.states.get(old_switch)
+                new_state = self.hass.states.get(new_switch)
+                if (old_state is None or old_state.state != 'off'
+                        or new_state is None or new_state.state != 'off'):
+                    return self.async_show_form(step_id='equipment',
+                        data_schema=self._equipment_schema(), errors={'base': 'switch_must_be_off'})
+                for other in self.hass.config_entries.async_entries('temperature_aware_control'):
+                    other_settings = {**other.data, **other.options}
+                    if (other.entry_id != self.config_entry.entry_id
+                            and other_settings.get(CONF_EXECUTION, False)
+                            and other_settings.get(CONF_SWITCH) == new_switch):
+                        return self.async_show_form(step_id='equipment',
+                            data_schema=self._equipment_schema(), errors={'base': 'switch_in_use'})
+            self._values[CONF_SWITCH] = new_switch
+            return await self.async_step_reliability()
+        return self.async_show_form(step_id='equipment', data_schema=self._equipment_schema())
+
+    def _equipment_schema(self):
+        return vol.Schema({
+            vol.Required(CONF_SWITCH, default=self.current(CONF_SWITCH)):
+                selector.EntitySelector(selector.EntitySelectorConfig(domain='switch')),
         })
 
     async def async_step_reliability(self, user_input=None):

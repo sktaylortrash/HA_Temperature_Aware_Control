@@ -12,7 +12,7 @@
         "title": "Backup source",
         "data": {
           "backup_sensor": "Backup temperature sensor (optional)",
-          "backup_adjustment_c": "Backup adjustment (\u00b0C)"
+          "backup_adjustment_c": "Backup adjustment (°C)"
         }
       },
       "bands": {
@@ -65,7 +65,7 @@
         "data": {
           "primary_sensor": "Primary temperature sensor",
           "backup_sensor": "Backup temperature sensor (optional)",
-          "backup_adjustment_c": "Backup adjustment (\u00b0C)"
+          "backup_adjustment_c": "Backup adjustment (°C)"
         }
       },
       "bands": {
@@ -91,12 +91,22 @@
           "retry_delay_seconds": "Retry interval (seconds)",
           "mobile_notify_service": "Mobile notify service (optional)"
         }
+      },
+      "equipment": {
+        "title": "Controlled switch",
+        "description": "Switch changes require the controller to be idle, no active cycle or override, and both switches Off. The previous switch is verified Off during reload.",
+        "data": {
+          "controlled_switch": "Controlled switch"
+        }
       }
     },
     "error": {
       "same_sensor": "Backup sensor must differ from primary",
       "invalid_bands": "Invalid temperature bands JSON",
-      "invalid_alignment": "Aligned interval must divide 1440 minutes"
+      "invalid_alignment": "Aligned interval must divide 1440 minutes",
+      "controller_not_idle": "Stop the cycle, clear overrides and resolve faults before changing switches.",
+      "switch_must_be_off": "Both old and new switches must report Off.",
+      "switch_in_use": "The selected switch is already controlled by another controller."
     }
   }
 }

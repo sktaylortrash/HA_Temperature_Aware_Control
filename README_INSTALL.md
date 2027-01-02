@@ -76,3 +76,16 @@ After restart, the marker is consumed and removed; no diagnostic session is rest
 4. Do not deliberately make the multi-interface device unavailable. Persistent retry recovery is not yet validated against a real failure.
 
 This is a source overlay, not a full repository. Preserve unrelated files. The added P0 contract checks are static; 14 total tests passed but hardware failure handling still requires runtime verification.
+
+## Change controlled switch in Options
+
+After installing this overlay and restarting Home Assistant, go to Settings -> Devices & services -> Temperature-Aware Control -> TAC Plug Test -> Configure. The options flow now includes a **Controlled switch** step after Schedule and before Reliability.
+
+Safety rules for changing the switch:
+- Controller must be idle, with no cycle deadline, automatic override, no pending shutdown fault, and no active diagnostic.
+- Both the currently configured switch and the proposed replacement must report Off.
+- A replacement already assigned to another TAC execution controller is rejected.
+- Saving causes the existing integration to unload and verify the old switch Off before the new switch is used. If OFF verification fails, unload is rejected.
+- Other settings and persisted cycle/override state remain intact. No switch change is allowed while a cycle is active.
+
+Keep both switches disconnected from equipment during reassignment and testing. Verify the old switch stays Off and the new switch completes a one-minute cycle. This is a development overlay; Home Assistant runtime validation is still required.

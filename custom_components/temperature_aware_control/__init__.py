@@ -66,7 +66,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         raise ValueError('Execution enabled without a switch')
     if enabled:
         for other in hass.config_entries.async_entries(DOMAIN):
-            if other.entry_id != entry.entry_id and other.state.value == 'loaded' and other.data.get(CONF_EXECUTION) and other.data.get(CONF_SWITCH) == switch:
+            if other.entry_id != entry.entry_id and other.state.value == 'loaded' and ({**other.data, **other.options}).get(CONF_EXECUTION) and ({**other.data, **other.options}).get(CONF_SWITCH) == switch:
                 raise ValueError('Controlled switch is already assigned to another loaded controller')
     hass.data.setdefault(DOMAIN, {})
     cycle = TimedCycle(hass, entry.entry_id, switch,
