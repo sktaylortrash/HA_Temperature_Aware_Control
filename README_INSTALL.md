@@ -40,3 +40,9 @@ python -m unittest discover -s /path/to/repository/tests -v
 - No actual switch commands are issued by diagnostics. Existing scheduled cycle and override code still operates the real switch in normal mode.
 - This build does not add a diagnostic select entity or persist test results across a restart.
 - To roll back, revert the Git commit and redeploy the previous working version; merely reverting Git without reinstalling does not revert Home Assistant's installed files.
+
+## Configuration unload safety update
+
+Before unloading entities, the controller now requests switch OFF and verifies it using the shared retry engine. If OFF verification fails, unload is rejected and a fault notification is generated. Successful unload retains the absolute persisted cycle/override deadline, so the next setup can reconcile it without extending the cycle. This intentionally causes a brief OFF interruption during an active cycle configuration reload; an unexpired cycle may turn back ON after successful reload. A full Home Assistant restart is different: Home Assistant cannot run the unload callback when abruptly powered off, so physical switch power behavior is device-dependent.
+
+This is a fail-closed policy for a normal integration unload, **not a guarantee of physical safety on crash or power loss**. Do not connect actual heating equipment until runtime testing confirms the behavior.

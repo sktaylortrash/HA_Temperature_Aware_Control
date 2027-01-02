@@ -195,8 +195,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             simulation_cancel()
         if diagnostic:
             diagnostic.close()
-        if cycle:
-            hass.async_create_task(cycle.async_shutdown())
+        # Cycle shutdown is awaited in async_unload_entry, not fire-and-forget.
 
     entry.async_on_unload(cleanup)
     entities = list(dict.fromkeys([primary] + ([backup] if backup else [])))
@@ -212,6 +211,11 @@ async def async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
     await hass.config_entries.async_reload(entry.entry_id)
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    record = hass.data.get(DOMAIN, {}).get(entry.entry_id, {})
+    cycle = record.get('cycle')
+    if cycle and not await cycle.async_prepare_unload():
+        # Do not unload a controller if OFF verification fails.
+        return False
     if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         return False
     # ConfigEntry processes async_on_unload callbacks after successful unload.

@@ -254,6 +254,30 @@ class TimedCycle:
             # No immediate new heating cycle on expiration.
             await self._stop_locked()
 
+    async def async_prepare_unload(self):
+        """Fail closed on reload/unload without altering persisted deadlines.
+
+        On the next setup, reconciliation resumes an unexpired cycle at its
+        original deadline; expired cycles stay off.
+        """
+        async with self._lock:
+            if self._closed:
+                return True
+            try:
+                await self._command('turn_off')
+            except Exception:
+                self.state = 'fault'
+                _LOGGER.exception('Unable to verify switch OFF during unload: %s', self.switch_entity)
+                return False
+            # Keep the absolute cycle and override deadlines in storage.
+            # Prevent any callbacks from re-energizing while unloading.
+            self._closed = True
+            for cancel in (self._cancel, self._override_cancel):
+                if cancel:
+                    cancel()
+            self._cancel = self._override_cancel = None
+            return True
+
     async def async_shutdown(self):
         self._closed = True
         for cancel in (self._cancel, self._override_cancel):
