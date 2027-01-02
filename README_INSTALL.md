@@ -99,3 +99,22 @@ New read-only sensors: Active fault type, Fault since, Last fault attempt, Fault
 The current scope records activation and shutdown verification faults; TAC-061 will add availability monitoring. This is not a new failure-injection scenario. Do not disconnect the standalone plug solely to test persistence; first verify entities and normal cycle behavior. Restart persistence of a live fault has not yet been validated in Home Assistant.
 
 Validation: 20 isolated and structural tests passed; syntax and ZIP checks passed. These are not full Home Assistant integration tests.
+
+## TAC-060 fault-persistence diagnostic
+
+New scenario: `fault_persistence`. This uses a **separate diagnostic marker field in the same per-controller Store record** as the real fault data. It does NOT set the production fault, issue switch commands, or interfere with the physical switch. It tests that a fault-shaped record with an original timestamp survives a restart and is then cleared.
+
+Requirements: controller idle, no active cycle, automatic override, real fault absent, shutdown_pending false, switch reports Off, and no active diagnostic.
+
+In Tools -> Actions:
+
+```yaml
+action: temperature_aware_control.run_verification_diagnostic
+data:
+  entry_id: 01MB9NMX1APFQ06WBXERAZE1YC
+  scenario: fault_persistence
+```
+
+Verify Diagnostic Status `waiting_for_restart`, then restart Home Assistant within **120 seconds**. After restart, Diagnostic Status should be `passed`, Diagnostic Result `fault_persistence: timestamp_preserved; attempts=0`, and a `[TEST] TAC fault persistence recovery` notification should include the original timestamp. The marker is cleared. Active Fault Type remains `none`, since this is NOT a real equipment fault. If no restart occurs within 120 seconds, it expires and clears the marker.
+
+This does **not** prove that a real unresolved hardware fault survives a restart, nor that Home Assistant can safely unload an unavailable switch. Those require separate controlled integration tests. Keep equipment disconnected. 23 isolated/structural tests passed, but Home Assistant runtime validation is pending.

@@ -111,6 +111,8 @@ class RetryTests(unittest.IsolatedAsyncioTestCase):
         cycle.entry_id = 'test-entry'
         cycle.mobile_service = 'mobile_app_test'
         cycle.diagnostic_active = False
+        cycle.fault = None
+        cycle.shutdown_pending = False
         d = diagnostic_module.Diagnostic(hass, cycle, Mock())
         await d.start('on_failure')
         self.assertTrue(cycle.diagnostic_active)
@@ -128,6 +130,8 @@ class RetryTests(unittest.IsolatedAsyncioTestCase):
         hass = Mock()
         hass.states.get.return_value = Mock(state='on')
         cycle = Mock(_lock=asyncio.Lock(), state='idle', deadline=None, override_mode='automatic')
+        cycle.fault = None
+        cycle.shutdown_pending = False
         d = diagnostic_module.Diagnostic(hass, cycle, Mock())
         with self.assertRaises(ValueError):
             await d.start('on_failure')
@@ -143,6 +147,8 @@ class RetryTests(unittest.IsolatedAsyncioTestCase):
         cycle = Mock(_lock=asyncio.Lock(), state='idle', deadline=None,
                      override_mode='automatic', retries=3, retry_delay=30,
                      switch_entity='switch.test', diagnostic_active=False)
+        cycle.fault = None
+        cycle.shutdown_pending = False
         d = diagnostic_module.Diagnostic(hass, cycle, Mock())
         await d.start('on_failure')
         await asyncio.sleep(0)
@@ -165,6 +171,8 @@ class RetryTests(unittest.IsolatedAsyncioTestCase):
                      override_mode='automatic', retries=2, retry_delay=0,
                      switch_entity='switch.test', entry_id='restart-test',
                      diagnostic_active=False)
+        cycle.fault = None
+        cycle.shutdown_pending = False
         d = diagnostic_module.Diagnostic(hass, cycle, Mock())
         await d.start('restart_interruption')
         await asyncio.sleep(0)
@@ -190,6 +198,8 @@ class RetryTests(unittest.IsolatedAsyncioTestCase):
         hass.services.async_call = AsyncMock()
         cycle = Mock(state='running', deadline=object(), override_mode='automatic',
                      diagnostic_active=False, entry_id='bad-recovery')
+        cycle.fault = None
+        cycle.shutdown_pending = False
         d = diagnostic_module.Diagnostic(hass, cycle, Mock())
         await d._marker.async_save({'scenario': 'restart_interruption'})
         await d.recover_marker()

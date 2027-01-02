@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 from .retry_engine import SimulatedSwitchExecutor, run_with_retries
 from homeassistant.helpers.storage import Store
 
-SCENARIOS = ("on_failure", "off_failure", "both_failures", "on_retry_success", "off_retry_success", "restart_interruption")
+SCENARIOS = ("on_failure", "off_failure", "both_failures", "on_retry_success", "off_retry_success", "restart_interruption", "fault_persistence")
 
 class Diagnostic:
     def __init__(self, hass, cycle, changed):
@@ -30,6 +30,28 @@ class Diagnostic:
 
     async def recover_marker(self):
         """Report evidence from a previous interruption; never restore a session."""
+        if isinstance(getattr(self.cycle, "fault_diagnostic_marker", None), dict):
+            marker = self.cycle.fault_diagnostic_marker
+            original = marker.get('first_occurred')
+            self.last_command = 'fault_persistence'
+            self.attempts = 0
+            valid = (marker.get('type') == 'diagnostic_shutdown_failure'
+                     and bool(original) and marker.get('required_state') == 'off'
+                     and self.cycle.fault is None and not self.cycle.shutdown_pending)
+            self.status = 'passed' if valid else 'failed'
+            self.last_result = 'timestamp_preserved' if valid else 'invalid_marker_or_live_fault'
+            async with self.cycle._lock:
+                self.cycle.fault_diagnostic_marker = None
+                await self.cycle._persist()
+            self._changed()
+            try:
+                await self.hass.services.async_call('persistent_notification', 'create',
+                    {'title': '[TEST] TAC fault persistence recovery',
+                     'message': f'Result: {self.status}; original fault timestamp: {original}; physical switch untouched by diagnostic.',
+                     'notification_id': f'tac_fault_persistence_{self.cycle.entry_id}'}, blocking=True)
+            except Exception:
+                pass
+            return
         saved = await self._marker.async_load() or {}
         if saved.get('scenario') != 'restart_interruption':
             return
@@ -61,11 +83,20 @@ class Diagnostic:
             raise ValueError("Diagnostic already running or unloaded")
         async with self.cycle._lock:
             if (self.cycle.state != "idle" or self.cycle.deadline is not None
-                    or self.cycle.override_mode != "automatic"):
+                    or self.cycle.override_mode != "automatic"
+                    or bool(getattr(self.cycle, 'fault', None))
+                    or bool(getattr(self.cycle, 'shutdown_pending', False))):
                 raise ValueError("Controller must be idle with automatic override")
             physical = self.hass.states.get(self.cycle.switch_entity)
             if physical is None or physical.state != "off":
                 raise ValueError("Physical switch must report off")
+            if scenario == 'fault_persistence':
+                self.cycle.fault_diagnostic_marker = {
+                    'type': 'diagnostic_shutdown_failure',
+                    'first_occurred': datetime.now(timezone.utc).isoformat(),
+                    'required_state': 'off', 'observed_state': 'simulated_unavailable',
+                }
+                await self.cycle._persist()
             if scenario == 'restart_interruption':
                 await self._marker.async_save({
                     'scenario': scenario,
@@ -105,6 +136,15 @@ class Diagnostic:
 
     async def _run(self, scenario):
         try:
+            if scenario == 'fault_persistence':
+                self.status = 'waiting_for_restart'
+                self._changed()
+                await asyncio.sleep(120)
+                self.status = 'expired'
+                async with self.cycle._lock:
+                    self.cycle.fault_diagnostic_marker = None
+                    await self.cycle._persist()
+                return
             if scenario == 'restart_interruption':
                 self.status = 'waiting_for_restart'
                 self._changed()

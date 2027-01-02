@@ -34,6 +34,7 @@ class TimedCycle:
         self.shutdown_attempts = 0
         self.fault = None
         self.last_resolved_fault = None
+        self.fault_diagnostic_marker = None
         self._lock = asyncio.Lock()
         self._closed = False
         self.diagnostic_active = False
@@ -70,6 +71,7 @@ class TimedCycle:
         self.shutdown_attempts = int(saved.get('shutdown_attempts', 0))
         self.fault = saved.get('fault') if isinstance(saved.get('fault'), dict) and saved['fault'].get('active') else None
         self.last_resolved_fault = saved.get('last_resolved_fault')
+        self.fault_diagnostic_marker = saved.get('fault_diagnostic_marker')
         if self.shutdown_pending and not self.fault:
             self._set_fault('shutdown_verification_failed', 'off', self._observed())
         elif self.fault and self.fault.get('required_state') == 'off':
@@ -93,6 +95,7 @@ class TimedCycle:
             'shutdown_attempts': self.shutdown_attempts,
             'fault': self.fault,
             'last_resolved_fault': self.last_resolved_fault,
+            'fault_diagnostic_marker': self.fault_diagnostic_marker,
         })
         self._notify()
 
