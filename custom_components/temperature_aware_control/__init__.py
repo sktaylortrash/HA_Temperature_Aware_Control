@@ -14,6 +14,7 @@ from .const import (DOMAIN, CONF_PRIMARY_SENSOR, CONF_BACKUP_SENSOR,
 from .environment import evaluate, validate_bands
 from .scheduling import next_aligned, next_relative
 from .cycle import TimedCycle
+from .verification_diagnostic import Diagnostic, SCENARIOS
 from .simulation import MODES as SIMULATION_MODES, masked, expires_at
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from .signals import controller_signal
@@ -35,6 +36,16 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
         vol.Required('mode'): vol.In(['automatic','force_on','force_off']),
         vol.Optional('hours'): vol.All(vol.Coerce(float), vol.Range(min=0.01,max=168)),
     }))
+    async def run_verification_diagnostic(call):
+        record = hass.data[DOMAIN].get(call.data['entry_id'])
+        if not record or not record.get('diagnostic'):
+            raise ValueError('No switch controller for this entry_id')
+        await record['diagnostic'].start(call.data['scenario'])
+    hass.services.async_register(DOMAIN, 'run_verification_diagnostic',
+        run_verification_diagnostic, schema=vol.Schema({
+            vol.Required('entry_id'): str,
+            vol.Required('scenario'): vol.In(SCENARIOS),
+        }))
     return True
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
@@ -76,6 +87,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     timer_cancel = None
     simulation_cancel = None
     hass.data[DOMAIN][entry.entry_id] = {'cycle': cycle, 'override_hours': 1.0, 'next_evaluation': None, 'environment': None, 'simulation_mode': 'normal', 'simulation_until': None}
+    diagnostic = Diagnostic(hass, cycle, notify) if cycle else None
+    hass.data[DOMAIN][entry.entry_id]['diagnostic'] = diagnostic
 
     @callback
     def update():
@@ -134,6 +147,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         update()
 
     async def scheduled_evaluation():
+        if diagnostic and diagnostic.active:
+            return
         result = update()
         if cycle and result is not None and result.duration_minutes is not None:
             await cycle.async_start(result.duration_minutes)
@@ -178,6 +193,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             timer_cancel = None
         if simulation_cancel:
             simulation_cancel()
+        if diagnostic:
+            diagnostic.close()
         if cycle:
             hass.async_create_task(cycle.async_shutdown())
 

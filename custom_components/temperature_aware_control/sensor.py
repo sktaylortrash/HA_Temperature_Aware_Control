@@ -3,6 +3,7 @@ from homeassistant.components.sensor import SensorEntity
 from .entity_base import ControllerEntity
 
 LABELS = {
+    'diagnostic_status':'Diagnostic status', 'diagnostic_result':'Diagnostic result',
     'status':'Status', 'temperature':'Effective temperature', 'source':'Temperature source',
     'duration':'Selected duration', 'cycle_end':'Cycle ends at',
     'next_evaluation':'Next evaluation', 'override_until':'Override expires at',
@@ -21,6 +22,12 @@ class ControllerSensor(ControllerEntity, SensorEntity):
 
     @property
     def native_value(self):
+        diagnostic = self.record.get('diagnostic')
+        if self.key == 'diagnostic_status':
+            return diagnostic.status if diagnostic else None
+        if self.key == 'diagnostic_result':
+            return (f"{diagnostic.last_command}: {diagnostic.last_result}; "
+                    f"attempts={diagnostic.attempts}") if diagnostic else None
         result = self.record.get('environment')
         cycle = self.cycle
         if self.key == 'status': return cycle.state if cycle else 'evaluation_only'

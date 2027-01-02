@@ -7,7 +7,7 @@ from homeassistant.helpers.event import async_track_point_in_utc_time
 from homeassistant.core import callback
 from .cycle_logic import deadline_for, recovery_action, should_start
 from .override_logic import expiration, effective_mode, MODES
-from .verification import matches, attempt_count
+from .retry_engine import RealSwitchExecutor, run_with_retries
 _LOGGER = logging.getLogger(__name__)
 
 class TimedCycle:
@@ -31,6 +31,8 @@ class TimedCycle:
         self._override_cancel = None
         self._lock = asyncio.Lock()
         self._closed = False
+        self.diagnostic_active = False
+        self._real_executor = RealSwitchExecutor(hass, switch_entity)
 
     @property
     def state(self):
@@ -94,22 +96,13 @@ class TimedCycle:
 
     async def _command(self, action):
         """Issue and verify switch state with bounded retries."""
+        result = await run_with_retries(self._real_executor, action,
+            self.retries, self.retry_delay, self.verify_delay)
+        if result.success:
+            return
         desired = 'on' if action == 'turn_on' else 'off'
-        error = None
-        for index in range(attempt_count(self.retries)):
-            try:
-                await self.hass.services.async_call('switch', action,
-                    {'entity_id': self.switch_entity}, blocking=True)
-                await asyncio.sleep(self.verify_delay)
-                current = self.hass.states.get(self.switch_entity)
-                if matches(current.state if current else None, desired):
-                    return
-                error = f'Expected {desired}, observed {current.state if current else "missing"}'
-            except Exception as exc:
-                error = f'{type(exc).__name__}: {exc}'
-            if index < self.retries:
-                await asyncio.sleep(self.retry_delay)
-        message = f'Failed to set {self.switch_entity} {desired} after {attempt_count(self.retries)} attempts. {error}'
+        message = (f'Failed to set {self.switch_entity} {desired} after '
+                   f'{result.attempts} attempts. {result.error}')
         _LOGGER.error(message)
         await self._notify_fault(message)
         raise RuntimeError(message)
@@ -171,7 +164,7 @@ class TimedCycle:
 
     async def async_start(self, minutes):
         async with self._lock:
-            if self._closed or self.override_mode != 'automatic' or not should_start(minutes, self.deadline is not None, True):
+            if self._closed or self.diagnostic_active or self.override_mode != 'automatic' or not should_start(minutes, self.deadline is not None, True):
                 return False
             self.deadline = deadline_for(datetime.now(timezone.utc), minutes)
             self.state = 'starting'
@@ -222,6 +215,8 @@ class TimedCycle:
         async with self._lock:
             if self._closed:
                 raise RuntimeError('Controller unloaded')
+            if self.diagnostic_active:
+                raise RuntimeError('Override changes disabled during diagnostics')
             # Save the new mode first, so a restart preserves the request.
             self.override_mode, self.override_until = mode, until
             await self._persist()

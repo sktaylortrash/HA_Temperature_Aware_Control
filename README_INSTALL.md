@@ -1,0 +1,42 @@
+# Temperature-Aware Control: shared verification engine development overlay
+
+This is an overlay, **not a complete repository**. Preserve every existing file not included in this archive. This update replaces `__init__.py`, `cycle.py`, `sensor.py`, and `select.py` and adds `retry_engine.py`, `verification_diagnostic.py` and tests.
+
+## Install with GitHub Desktop
+
+1. Ensure the existing working version is committed and pushed.
+2. Extract this ZIP into the root of your local HA_Temperature_Aware_Control repository, merging the `custom_components` folder.
+3. Review the diff in GitHub Desktop. Do not delete other files, including `hacs.json`.
+4. Commit and push, validate GitHub Actions, then update the integration and restart Home Assistant.
+5. Use the disconnected spare plug. Check all controller entities and logs before running diagnostics.
+
+## Run diagnostic
+
+In **Tools -> Actions**, use `temperature_aware_control.run_verification_diagnostic` with:
+
+```yaml
+entry_id: YOUR_TAC_PLUG_TEST_CONFIG_ENTRY_ID
+scenario: on_failure
+```
+
+Scenarios: `on_failure`, `off_failure`, `both_failures`, `on_retry_success`, `off_retry_success`.
+
+Entry ID is the HA config entry ID, not the entity ID. The controller must be idle, in automatic override mode, without an active deadline or fault, and the physical switch must report `off`. No switch commands are sent by the simulated executor. The diagnostic does not persist across restarts. A scheduled evaluation that occurs while the diagnostic is active is skipped; normal scheduling resumes on its next tick. Diagnostic results are in the new status/result sensors. Failure notifications use a separate `[TEST]` identifier.
+
+## Test locally
+
+From a working directory **outside** the repository folder (to avoid the existing `select.py` shadowing Python's standard-library `select` module):
+
+```sh
+cd /tmp
+python -m unittest discover -s /path/to/repository/tests -v
+```
+
+## Scope and caveats
+
+- The production retry engine is now shared with the simulated executor, with bounded attempts and retry intervals.
+- The diagnostic is a dry-run; it validates retry decisions and notification paths, not actual physical switch failure behavior.
+- This package was syntax checked and nine isolated tests passed. It has **not** been tested inside your Home Assistant runtime or against the full repository test suite.
+- No actual switch commands are issued by diagnostics. Existing scheduled cycle and override code still operates the real switch in normal mode.
+- This build does not add a diagnostic select entity or persist test results across a restart.
+- To roll back, revert the Git commit and redeploy the previous working version; merely reverting Git without reinstalling does not revert Home Assistant's installed files.
