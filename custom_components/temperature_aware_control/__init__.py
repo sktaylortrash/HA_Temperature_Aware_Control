@@ -214,6 +214,6 @@ async def async_update_options(hass: HomeAssistant, entry: ConfigEntry) -> None:
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
         return False
-    entry.async_unload_callbacks()
+    # ConfigEntry processes async_on_unload callbacks after successful unload.
     hass.data.get(DOMAIN, {}).pop(entry.entry_id, None)
     return True
