@@ -3,6 +3,7 @@ from homeassistant.components.sensor import SensorEntity
 from .entity_base import ControllerEntity
 
 LABELS = {
+    'switch_availability':'Switch availability', 'switch_unavailable_since':'Switch unavailable since',
     'diagnostic_status':'Diagnostic status', 'diagnostic_result':'Diagnostic result',
     'active_fault_type':'Active fault type', 'fault_since':'Fault since',
     'fault_last_attempt':'Last fault attempt', 'fault_attempts':'Fault attempts',
@@ -20,7 +21,7 @@ class ControllerSensor(ControllerEntity, SensorEntity):
             self._attr_device_class = 'temperature'
         elif key == 'duration':
             self._attr_native_unit_of_measurement = 'min'
-        elif key in ('cycle_end','next_evaluation','override_until','simulation_until','last_state_change','fault_since','fault_last_attempt','last_fault_resolution'):
+        elif key in ('cycle_end','next_evaluation','override_until','simulation_until','last_state_change','fault_since','fault_last_attempt','last_fault_resolution','switch_unavailable_since'):
             self._attr_device_class = 'timestamp'
 
     @property
@@ -31,6 +32,8 @@ class ControllerSensor(ControllerEntity, SensorEntity):
         if self.key == 'diagnostic_result':
             return (f"{diagnostic.last_command}: {diagnostic.last_result}; "
                     f"attempts={diagnostic.attempts}") if diagnostic else None
+        if self.key in ('switch_availability', 'switch_unavailable_since'):
+            return self.record.get(self.key)
         result = self.record.get('environment')
         cycle = self.cycle
         if self.key.startswith('fault_') or self.key in ('active_fault_type','last_resolved_fault','last_fault_resolution'):

@@ -15,6 +15,7 @@ from .environment import evaluate, validate_bands
 from .scheduling import next_aligned, next_relative
 from .cycle import TimedCycle
 from .verification_diagnostic import Diagnostic, SCENARIOS
+from .availability import SwitchAvailabilityMonitor
 from .simulation import MODES as SIMULATION_MODES, masked, expires_at
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from .signals import controller_signal
@@ -89,6 +90,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     hass.data[DOMAIN][entry.entry_id] = {'cycle': cycle, 'override_hours': 1.0, 'next_evaluation': None, 'environment': None, 'simulation_mode': 'normal', 'simulation_until': None}
     diagnostic = Diagnostic(hass, cycle, notify) if cycle else None
     hass.data[DOMAIN][entry.entry_id]['diagnostic'] = diagnostic
+    availability_monitor = None
+    if cycle:
+        availability_monitor = SwitchAvailabilityMonitor(hass, switch, hass.data[DOMAIN][entry.entry_id], notify)
+        availability_monitor.start()
     if diagnostic:
         await diagnostic.recover_marker()
 
@@ -197,6 +202,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             simulation_cancel()
         if diagnostic:
             diagnostic.close()
+        if availability_monitor:
+            availability_monitor.close()
         # Cycle shutdown is awaited in async_unload_entry, not fire-and-forget.
 
     entry.async_on_unload(cleanup)
